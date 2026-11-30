@@ -91,4 +91,4 @@ tower = { version = "^0.5.3", features = ["util"] }
 tokio = { version = "^1.54.1", features = ["macros"] }
 # The schema of the manifests (docs/plugins/plugin.schema.json) says what the
 # manifest reader says. Without its defaults, it fetches nothing.
-jsonschema = { version = "^0.61.2", default-features = false }
+jsonschema = { version = "^0.63.2", default-features = false }
