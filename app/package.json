@@ -34,15 +34,15 @@
     "vue-i18n": "^11.4.23"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@iconify-json/lucide": "^1.2.158",
+    "@biomejs/biome": "^2.6.9",
+    "@iconify-json/lucide": "^1.2.160",
     "@intlify/unplugin-vue-i18n": "^11.2.8",
     "@tauri-apps/cli": "^2.12.6",
     "@types/node": "^26",
     "@vitejs/plugin-vue": "^6.0.11",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }
