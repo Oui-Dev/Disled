@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import VueI18nPlugin from '@intlify/unplugin-vue-i18n/vite';
 import ui from '@nuxt/ui/vite';
 import vue from '@vitejs/plugin-vue';
+import { fontless } from 'fontless';
 import { defineConfig } from 'vite';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -59,6 +60,15 @@ export default defineConfig({
       // it uses are bundled, never fetched. The scan reads the TypeScript
       // files too, for the icons of the plugins (src/utils/pluginIcons.ts).
       icon: { clientBundle: { scan: { globInclude: ['**/*.{vue,ts}'] } } },
+    }),
+    // Montserrat, the font that main.css names, comes from Google Fonts at
+    // build time and ships in the bundle, so the windows never fetch it: the
+    // variable font, every weight in one file per script, upright only. The
+    // dev server downloads it once, into node_modules/.cache.
+    fontless({
+      families: [
+        { name: 'Montserrat', provider: 'google', weights: ['100 900'], styles: ['normal'] },
+      ],
     }),
     // The messages are compiled at build time, so a malformed message fails
     // the build and the bundle ships without the message compiler.

@@ -18,9 +18,9 @@ Third-party code keeps its own license:
   with it. Its license and notice are in
   `app/src-tauri/third-party/wchisp`, and its source is attached to every
   app release.
-- **Montserrat** (the font of the desktop app, bundled from the
-  `@fontsource-variable/montserrat` package): SIL Open Font License 1.1,
-  The Montserrat Project Authors.
+- **Montserrat** (the font of the desktop app, bundled from Google Fonts
+  when the app is built): SIL Open Font License 1.1, The Montserrat Project
+  Authors.
 - **Lucide** (the icons of the desktop app, bundled from the
   `@iconify-json/lucide` package): ISC, Lucide Contributors.
 - **hyphen** (the hyphenation of the color names in the desktop app,

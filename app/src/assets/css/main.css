@@ -7,11 +7,11 @@
  */
 @import 'tailwindcss';
 @import '@nuxt/ui';
-@import '@fontsource-variable/montserrat/wght.css';
 @import './palettes.css';
 
+/* fontless (vite.config.ts) bundles the font that this names. */
 @theme static {
-  --font-sans: 'Montserrat Variable', sans-serif;
+  --font-sans: 'Montserrat', sans-serif;
 }
 
 /*

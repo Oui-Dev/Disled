@@ -82,8 +82,10 @@ restart `npm run tauri dev` after using one for the first time.
 
 ### Design system
 
-`src/assets/css/main.css` brings Tailwind, Nuxt UI, the self-hosted
-Montserrat font and the token overrides. `src/assets/css/palettes.css`
+`src/assets/css/main.css` brings Tailwind, Nuxt UI, the Montserrat font
+and the token overrides. fontless (`vite.config.ts`) downloads the font
+from Google Fonts at build time and bundles it, so the build needs Google
+Fonts but the app never fetches a font. `src/assets/css/palettes.css`
 holds the two palettes. `ink`, the neutral one, goes from the brand white
 `#fefcf7`, the light background, to the brand black `#060907`, the dark
 one. `brand`, the primary one, is built on the logo green `#2ecc71`.

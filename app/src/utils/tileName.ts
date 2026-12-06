@@ -8,7 +8,7 @@
 
 import type { Locale } from '@/bindings/Locale';
 
-const FONT = '400 11px "Montserrat Variable"';
+const FONT = '400 11px Montserrat';
 
 type Hyphenate = (text: string) => string;
 
