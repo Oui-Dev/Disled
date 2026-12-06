@@ -13,8 +13,8 @@ import { useI18n } from 'vue-i18n';
 import { defaultName, useColorsStore } from '@/stores/colors';
 import { NOTE_UI } from '@/utils/ui';
 
-const props = defineProps<{ slot: number }>();
 const emit = defineEmits<{ done: [] }>();
+const props = defineProps<{ slot: number }>();
 
 const { t } = useI18n();
 const colors = useColorsStore();

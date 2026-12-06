@@ -11,9 +11,9 @@
 import { useI18n } from 'vue-i18n';
 import type { PluginView } from '@/bindings/PluginView';
 
-defineProps<{ plugin: PluginView | null }>();
 const open = defineModel<boolean>('open', { required: true });
 const emit = defineEmits<{ approve: [id: string, fingerprint: string] }>();
+defineProps<{ plugin: PluginView | null }>();
 
 const { t } = useI18n();
 </script>

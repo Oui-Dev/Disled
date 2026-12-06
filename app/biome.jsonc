@@ -30,21 +30,73 @@
   "markdown": { "formatter": { "enabled": false } },
   "linter": {
     "enabled": true,
-    // The rules of the tests check the test files only: elsewhere they take
-    // the `fit` of the popup for a focused test.
-    "domains": { "test": "none" },
+    "domains": {
+      // The rules of the tests check the test files only: elsewhere they take
+      // the `fit` of the popup for a focused test.
+      "test": "none",
+      "vue": "recommended"
+    },
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noUselessRename": "error",
+        "noUselessReturn": "error",
+        "noUselessStringConcat": "error"
+      },
       // Nursery rules: a Biome update may rename them, which `biome migrate --write` follows.
       "nursery": {
+        "noTailwindConflictingClasses": "error",
+        "noTailwindLegacyImportant": "error",
         "noTailwindLegacyUtilities": "error",
         "noTailwindRawColors": "error",
+        "noVueUndeclaredProperties": "error",
+        "noVueUnusedEmitDeclarations": "error",
+        "noVueUnusedRefs": "error",
+        "noVueUselessVBind": "error",
+        "noVueVHtml": "warn",
+        "useConsistentBlockLang": {
+          "level": "error",
+          "options": { "blocks": { "script": { "lang": ["ts"] } } }
+        },
         "useTailwindShorthandClasses": "error",
         "useTailwindStaticClassStrings": "error",
-        "useTailwindVariablesShorthand": "error"
+        "useTailwindVariablesShorthand": "error",
+        "useVueBlockOrder": {
+          "level": "error",
+          "options": { "order": ["script", "template", "style"] }
+        },
+        "useVueConsistentDefineEmitsDeclaration": "error",
+        "useVueSeparateStaticClass": "error",
+        "useVueTemplateRef": "error",
+        "useVueTypedRef": "error"
+      },
+      "style": {
+        "noUselessElse": "error",
+        "noVueOptionsApi": "error",
+        "useCollapsedElseIf": "error",
+        "useConsistentObjectDefinitions": "error",
+        "useTemplate": "error",
+        "useVueConsistentDefinePropsDeclaration": "error",
+        "useVueDefineMacrosOrder": {
+          "level": "error",
+          "options": {
+            "order": ["defineOptions", "defineSlots", "defineModel", "defineEmits", "defineProps"]
+          }
+        }
+      },
+      "suspicious": {
+        // console.warn and console.error stay as diagnostics; nothing else
+        // reaches the console of the webview.
+        "noConsole": {
+          "level": "error",
+          "options": { "allow": ["warn", "error"] }
+        },
+        "useDefaultSwitchClauseLast": "error"
       }
     }
   },
+  // Tells the Tailwind rules about the theme.
+  "tailwind": { "stylesheet": "./src/assets/css/main.css" },
   "overrides": [
     {
       // The `scope` of vue-i18n's <i18n-t> is a prop, not the table header

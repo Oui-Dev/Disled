@@ -13,8 +13,8 @@ import type { Palette } from '@/bindings/Palette';
 import { builtInColors, customColors, cycleWords, useColorsStore } from '@/stores/colors';
 import { NOTE_UI } from '@/utils/ui';
 
-const props = defineProps<{ text: string; palette: Palette }>();
 const emit = defineEmits<{ done: [] }>();
+const props = defineProps<{ text: string; palette: Palette }>();
 
 const { t } = useI18n();
 const colors = useColorsStore();

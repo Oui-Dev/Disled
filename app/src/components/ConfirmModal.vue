@@ -9,6 +9,9 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 
+const slots = defineSlots<{ body?(): unknown }>();
+const open = defineModel<boolean>('open', { required: true });
+const emit = defineEmits<{ confirm: [] }>();
 defineProps<{
   title: string;
   description?: string;
@@ -19,9 +22,6 @@ defineProps<{
   icon?: string;
   disabled?: boolean;
 }>();
-const open = defineModel<boolean>('open', { required: true });
-const emit = defineEmits<{ confirm: [] }>();
-const slots = defineSlots<{ body?(): unknown }>();
 
 const { t } = useI18n();
 </script>

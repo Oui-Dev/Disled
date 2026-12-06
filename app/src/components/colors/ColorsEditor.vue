@@ -22,13 +22,13 @@ import { useSettingsStore } from '@/stores/settings';
 import { cssOf, HUES, paintSquare, pointOf, xyOf } from '@/utils/color';
 import { MOVE_UPDATE_MS } from '@/utils/lamp';
 
+const emit = defineEmits<{ done: [] }>();
 const props = defineProps<{
   /** The color to change, or null for a new one. */
   slot: number | null;
   /** Saved from the "My colors" popover, a new color stays lit. */
   fromPopover: boolean;
 }>();
-const emit = defineEmits<{ done: [] }>();
 
 /**
  * Points of the square, nearest to the colors that the suggestions of app

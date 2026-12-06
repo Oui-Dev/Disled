@@ -18,8 +18,8 @@ import { useControlStore } from '@/stores/control';
 import { usePluginsStore } from '@/stores/plugins';
 import { pluginIcon } from '@/utils/pluginIcons';
 
-const props = defineProps<{ plugin: PluginView }>();
 const emit = defineEmits<{ toggle: [plugin: PluginView, on: boolean] }>();
+const props = defineProps<{ plugin: PluginView }>();
 
 const { t } = useI18n();
 const plugins = usePluginsStore();

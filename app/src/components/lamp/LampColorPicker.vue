@@ -20,8 +20,8 @@ import { useControlStore } from '@/stores/control';
 import { useLampStore } from '@/stores/lamp';
 import { BUILT_IN_COLORS } from '@/utils/lamp';
 
-defineProps<{ standalone?: boolean }>();
 const emit = defineEmits<{ manage: []; create: [] }>();
+defineProps<{ standalone?: boolean }>();
 
 /** Off, a built-in color by slot, or another color, which checks no item. */
 type Choice = number | 'off' | 'other';

@@ -19,12 +19,12 @@ import { type ShownColor, useColorsStore } from '@/stores/colors';
 import { useControlStore } from '@/stores/control';
 import { useLampStore } from '@/stores/lamp';
 
+const emit = defineEmits<{ manage: []; create: [] }>();
 const props = defineProps<{
   standalone?: boolean;
   /** The custom color the lamp shows in manual mode, which the tile takes. */
   current?: ShownColor;
 }>();
-const emit = defineEmits<{ manage: []; create: [] }>();
 
 const { t } = useI18n();
 const lamp = useLampStore();

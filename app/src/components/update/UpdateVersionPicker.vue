@@ -11,6 +11,8 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openLink } from '@/ipc/commands';
 
+const chosen = defineModel<string | null>({ required: true });
+
 const props = defineProps<{
   /** Newest first. */
   versions: string[];
@@ -19,8 +21,6 @@ const props = defineProps<{
   /** The version of the connected lamp. */
   current: string | null;
 }>();
-
-const chosen = defineModel<string | null>({ required: true });
 
 const { t, locale } = useI18n();
 
