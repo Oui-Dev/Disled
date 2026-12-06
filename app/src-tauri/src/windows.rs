@@ -50,6 +50,10 @@ const MIN_SIZE: (f64, f64) = (760.0, 560.0);
 /// Room kept on the screen around a popup taller than the screen, whose
 /// content then scrolls.
 const SCREEN_MARGIN: f64 = 48.0;
+/// The browser's shortcuts in WebView2, on Windows only: F5 and Ctrl+R
+/// reload the page, Ctrl+P prints it, Ctrl+F searches it. Only `tauri dev`
+/// keeps them, for its F5 and F12.
+const BROWSER_SHORTCUTS: bool = cfg!(debug_assertions);
 
 #[derive(Default)]
 pub struct PopupState {
@@ -135,6 +139,7 @@ pub fn create_popup(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
+        .browser_accelerator_keys(BROWSER_SHORTCUTS)
         // On Windows a page built focused takes the keyboard at once, even in
         // a hidden window, and the popup follows the focus of its page there:
         // the loss of that keyboard hid the popup that the launch had just
@@ -249,7 +254,8 @@ fn open(
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title(label, app.state::<LocaleState>().get()))
         .inner_size(width, height)
-        .resizable(resizable);
+        .resizable(resizable)
+        .browser_accelerator_keys(BROWSER_SHORTCUTS);
     if resizable {
         builder = builder.min_inner_size(MIN_SIZE.0, MIN_SIZE.1);
     }
