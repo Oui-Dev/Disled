@@ -23,7 +23,11 @@ pub const MAX_SIGNATURE: usize = 4096;
 pub async fn fetch(app: &AppHandle, url: &str) -> Result<reqwest::Response, String> {
     // reqwest is built without a TLS provider, `rustls-no-provider`, so this
     // installs ring, the one the updater uses, unless a provider is there.
+    // rustls 0.23.48 deprecates ring for its lack of post-quantum key
+    // exchange; Tauri and its updater install it all the same, and another
+    // provider would put a second TLS library in the app.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let client = reqwest::Client::builder()
