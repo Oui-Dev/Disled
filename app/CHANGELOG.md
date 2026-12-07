@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.1.0](https://github.com/Oui-Dev/Disled/compare/app-v3.0.0...app-v3.1.0) (2026-12-07)
+
+
+### 🚀 Enhancements
+
+* **app:** no browser shortcuts in the windows of a release build ([ba3c1cf](https://github.com/Oui-Dev/Disled/commit/ba3c1cfe4206968b7ce2c8bc56245a4a47442e0d))
+
+
+### 🩹 Fixes
+
+* **deps:** update the dependencies of the app, the firmware tools and Rust ([409f9ca](https://github.com/Oui-Dev/Disled/commit/409f9cad35fd8a84c238b905eda8d77d1152868f))
+
 ## [3.0.0](https://github.com/Oui-Dev/Disled/compare/app-v2.2.3...app-v3.0.0) (2026-11-23)
 
 
