@@ -2,8 +2,10 @@
 
 This guide builds one Disled lamp from its design files: the board, the
 printed enclosure and the touch electrode, then the firmware and a last
-test. For a batch, [production.md](production.md) flashes and tests the
-boards one after the other.
+test. The screen mount, which holds the lamp on the top of a screen, is
+optional ([step 9](#9-set-the-lamp-on-a-screen)). For a batch,
+[production.md](production.md) flashes and tests the boards one after the
+other.
 
 The files come from a pair of releases, `pcb-vX.Y.Z` and
 `enclosure-vX.Y.Z`, on the
@@ -24,12 +26,14 @@ The files come from a pair of releases, `pcb-vX.Y.Z` and
 | M2 × 4 screw | 2 | Hold the board on its inserts. 3 or 5 mm screws also fit, not longer. |
 | Cyanoacrylate glue (super glue) | | The four feet |
 | USB-C cable that carries data | 1 | |
+| Steel nail, 2.3 to 2.4 mm thick and 40 mm long or more | 1 | The hinge pin of the screen mount, if you build one ([step 9](#9-set-the-lamp-on-a-screen)) |
 
 Tools: a 3D printer, a soldering iron, a drill press, and a computer with
 the [desktop app](user-guide.md#install-the-app). The ring cutter, a
 printed tool made once, also takes two M3 heat-set inserts, two M3 × 6 mm
 pan-head screws, two segments of a 9 mm snap-off cutter blade, and a nail
-thin enough for the 2.6 mm bore along its axis.
+thin enough for the 2.6 mm bore along its axis. The screen mount takes a
+drill, side cutters, and a hammer or a clamp.
 
 ## 1. Order the board
 
@@ -51,6 +55,8 @@ lamp is built with it.
 | Sensor hood | `als_light_cover.3mf` | Black PETG | 1, the plate holds nine | 0.12 mm |
 | Foot | `anti_slip_foot.3mf` | TPU | 4 | |
 | Ring cutter | `copper_ring_cutter.3mf` | PETG | 1, a tool made once | 0.16 mm |
+| Screen mount | `screen_mount.3mf` | Black PETG | 1, the plate holds the bracket and the leg | 0.16 mm |
+| Brake ring | `brake_ring.3mf` | TPU 95A | 1 | 0.16 mm |
 
 A release names them with a prefix, `disled-enclosure-X.Y.Z-top.3mf` for
 instance. They are Bambu Studio projects, with the settings of the
@@ -68,6 +74,10 @@ and the layer heights. The foot file holds the shape only.
   Try the empty cube on its base: it clicks in on both sides, holds when
   the lamp is lifted by the cube, and comes off when pinched on its grip
   stripes.
+- **The screen mount.** The bracket prints on its side, with supports
+  painted under its two clips only, and the leg lies flat. Leave ironing
+  off: ironing the top face of the leg left a weak layer in its barrel,
+  which split when the nail went in.
 
 ## 3. Flash the board
 
@@ -149,3 +159,37 @@ Plug the closed lamp into the computer.
 
 For a batch, `disled-factory --no-flash` runs the same checks
 ([production.md](production.md#second-pass)).
+
+## 9. Set the lamp on a screen
+
+The screen mount holds the lamp on the top of a screen 2 to 36 mm thick,
+as a webcam clip does. The lamp clips onto the bracket, whose lip hooks
+over the front of the screen, and the leg rests against the back of the
+screen. The leg turns on a nail, which the brake ring in its barrel grips,
+so the leg keeps its angle. Left and right below are seen with the lip of
+the bracket toward you.
+
+1. Push the brake ring into the barrel of the leg, through the end where
+   the wide pocket opens, with its rib in the groove of the pocket, until
+   it stops.
+2. Set the barrel between the two tube ends at the back of the bracket,
+   the leg hanging down and the end where the ring went in on the left.
+3. If you like, wipe the nail with alcohol. A new nail is often oiled,
+   and an oiled nail brakes less than the clean one the brake was tested
+   with.
+4. Chuck the nail by its head in a drill. Drive it point first into the
+   left tube end, through the leg and the ring, turning it all the time
+   at low speed and pushing gently: pushed without turning, the nail
+   drags the ring along and can split the barrel of the leg. Once the
+   chuck reaches the tube, drive the rest in with a hammer or a clamp,
+   until the head meets the tube.
+5. Cut the point flush with the right tube end, with side cutters. A
+   rotary tool would heat the nail and soften the PETG around it.
+6. Clip the lamp onto the bracket, its USB-C receptacle over the leg: the
+   two clips of the bracket go into two slots under the base and click.
+   Pull the lamp up to take it off.
+7. Hook the lip over the front of the screen, and turn the leg against the
+   back of the screen.
+8. Snap the USB-C cable sideways into the seat in either slanted edge of
+   the leg. It passes through the leg and hangs down between the leg and
+   the screen. The seats suit a cable about 3.2 mm thick.

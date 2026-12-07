@@ -107,7 +107,8 @@ in the git history):
 ## Enclosure
 
 The enclosure is a white cube clipped on a black base. The copper ring
-under the lid of the cube is the touch electrode.
+under the lid of the cube is the touch electrode. An optional mount holds
+the lamp on the top of a screen.
 
 | File | Part |
 |---|---|
@@ -116,6 +117,8 @@ under the lid of the cube is the touch electrode.
 | `als_light_cover.3mf` | The hood over the light sensor (black PETG), so that it sees its window only, not the LED. Its front is wedged between the wall and the sensor, and two ears lift it out. |
 | `anti_slip_foot.3mf` | A foot (TPU), glued in a recess under the base. Print four. |
 | `copper_ring_cutter.3mf` | A rotary head for a drill press that cuts the Ø28.5/Ø17.5 mm ring from copper tape, with two snap-off blade segments clamped by M3 screws in heat-set inserts |
+| `screen_mount.3mf` | The screen mount (black PETG), both parts on one plate. The bracket takes the lamp by two clips in the slots of the base and hooks over the front of the screen by its lip. The leg turns on a nail at the back of the bracket and rests against the back of the screen. A seat in each edge of the leg holds the USB-C cable. |
+| `brake_ring.3mf` | The brake ring of the screen mount (TPU 95A), in the barrel of the leg. It grips the nail, so the leg keeps its angle. |
 
 ## License
 

@@ -4,6 +4,22 @@ The versions of the DISLED enclosure, written by hand
 ([docs/releasing.md](../../docs/releasing.md#hardware-releases)). The
 dates are those of the designs.
 
+## 1.2.0 (2026-11-28)
+
+### 🚀 Enhancements
+
+* **screen mount:** holds the lamp on the top of a screen 2 to 36 mm
+  thick, as a webcam clip does. The lamp clips onto the bracket, whose lip
+  hooks over the front of the screen. The leg turns on a nail at the back
+  of the bracket and rests against the back of the screen, and a TPU brake
+  ring in its barrel grips the nail, so the leg keeps its angle. A seat in
+  each edge of the leg holds the USB-C cable.
+
+### ⚠ Compatibility
+
+* The other parts do not change: the mount clips into the slots of a
+  1.0.0 base or later.
+
 ## 1.1.2 (2026-11-14)
 
 ### 🚀 Enhancements
