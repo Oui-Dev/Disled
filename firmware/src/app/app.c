@@ -135,6 +135,31 @@ static uint16_t update_alert(uint32_t now_ms, bool testing)
     return breath;
 }
 
+/* --- Auto-off -------------------------------------------------------- */
+
+/* Carries out what the auto-off decides; the power changes with the usual
+ * fade. Returns the breath of its warning to show now. */
+static uint16_t update_auto_off(uint32_t now_ms)
+{
+    uint16_t breath;
+    switch (auto_off_update(&app.auto_off, now_ms, app.link, app.lamp.on, &breath)) {
+        case AUTO_OFF_CUT:
+            led_output_settle(&app.output, now_ms);
+            break;
+        case AUTO_OFF_TURN_OFF:
+            app.lamp.on = false;
+            app.source = CHANGE_SOURCE_USB; /* no host on the link for so long */
+            break;
+        case AUTO_OFF_TURN_ON:
+            app.lamp.on = true;
+            app.source = CHANGE_SOURCE_USB; /* a host on the link again */
+            break;
+        case AUTO_OFF_NONE:
+            break;
+    }
+    return breath;
+}
+
 /* --- Tasks ----------------------------------------------------------- */
 
 static void task_output(uint32_t now_ms);
@@ -199,11 +224,16 @@ static void task_touch(uint32_t now_ms)
     uint16_t raw;
     uint32_t sample_ms;
     while (tkey_read(&raw, &sample_ms)) {
-        /* No gesture acts during an alert, nor at the release of a press it
-         * covered. The alert ends in task_output(), between two samples. */
+        /* No gesture acts during an alert or the warning of the auto-off, nor
+         * at the release of a press they covered. Both end in task_output(),
+         * between two samples. */
+        const bool breathing = alert_running(&app.alert) || auto_off_warning(&app.auto_off);
         touch_event_t seen = TOUCH_EVENT_NONE;
-        const touch_event_t event = touch_gate_feed(&s_touch_gate, &app.touch, raw, sample_ms,
-                                                    alert_running(&app.alert), &seen);
+        const touch_event_t event =
+            touch_gate_feed(&s_touch_gate, &app.touch, raw, sample_ms, breathing, &seen);
+        if (touch_detector_state(&app.touch) == TOUCH_STATE_PRESSED) {
+            auto_off_touch(&app.auto_off); /* someone is there: the lamp stays on */
+        }
         if (self_test_running(&app.self_test)) {
             continue; /* the self-test watches the touch signal itself */
         }
@@ -312,7 +342,8 @@ void app_start_self_test(uint8_t seq)
 static void task_output(uint32_t now_ms)
 {
     const bool testing = self_test_running(&app.self_test);
-    const uint16_t breath = update_alert(now_ms, testing);
+    const uint16_t warning = update_auto_off(now_ms);
+    const uint16_t alert = update_alert(now_ms, testing);
     const led_output_inputs_t inputs = {
         .on = app.lamp.on,
         .drive = palette_light(&app.palette, app.lamp.color, &app_led_color_cal),
@@ -321,7 +352,10 @@ static void task_output(uint32_t now_ms)
         .cap_override_ma = app.cap_override_ma,
         .show_override = testing,
         .override_drive = testing ? run_self_test(now_ms) : (rgb16_t){ 0, 0, 0 },
-        .breath = breath,
+        /* Never both: an alert ends within 50 s of its host leaving, the
+         * warning waits a minute at least, and a host that comes back cuts
+         * the warning at once. */
+        .breath = (alert > warning) ? alert : warning,
     };
     led_output_update(&app.output, &inputs, now_ms, app.duty);
 #if DISLED_DEBUG
@@ -396,6 +430,7 @@ void app_init(const fault_record_t *fault)
     touch_cycle_init(&app.cycle);
     brightness_init(&app.brightness, &app_brightness_config);
     self_test_init(&app.self_test, &app_self_test_config);
+    auto_off_init(&app.auto_off, &app_auto_off_config, bsp_time_ms());
 
     i2c_bus_init(APP_I2C_SPEED_HZ);
     als_probe(&app.als, bsp_time_ms(), APP_ALS_FIRST_RETRY_MS);

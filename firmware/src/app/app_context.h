@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "alert.h"
+#include "auto_off.h"
 #include "brightness.h"
 #include "bsp/bsp_fault.h"
 #include "disled_types.h"
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t alert_done_seq; /* the ALERT_DONE waiting to be sent: seq and reason */
     uint8_t alert_done_reason;
     bool alert_report;
+    auto_off_t auto_off;
     bool touch_report;        /* a short press waits for its TOUCH */
     uint32_t touch_report_ms; /* when task_touch() saw its release */
 } app_context_t;

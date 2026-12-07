@@ -9,6 +9,7 @@
 #ifndef DISLED_APP_CONFIG_H
 #define DISLED_APP_CONFIG_H
 
+#include "auto_off.h"
 #include "brightness.h"
 #include "color.h"
 #include "drivers/tkey.h"
@@ -82,5 +83,6 @@ extern const led_light_cal_t app_led_light_cal[LED_CHANNEL_COUNT];
  * calibration, which GAMUT tells the host. */
 extern const xy16_t app_led_gamut[LED_CHANNEL_COUNT];
 extern const self_test_config_t app_self_test_config;
+extern const auto_off_config_t app_auto_off_config;
 
 #endif /* DISLED_APP_CONFIG_H */

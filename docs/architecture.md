@@ -29,7 +29,7 @@ call, the app chooses its color.
 | USB | `src/usb/` | bsp, TinyUSB, core | descriptors, link state, HID queues, CDC stream |
 | Drivers | `src/drivers/` | bsp, SDK | LED PWM, TouchKey, I2C, VEML7700 |
 | Board support | `src/bsp/` | SDK | pin map, clocks, time base, watchdog, unique ID, faults |
-| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, protocol codec and the messages the lamp sends on its own, self-test, scheduler, formatter, assertions |
+| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, protocol codec and the messages the lamp sends on its own, self-test, auto-off, scheduler, formatter, assertions |
 
 Only `src/bsp/ch32.h` includes the vendor device header. The core never
 includes an SDK header, so it builds natively and runs under Unity in CI.
@@ -39,12 +39,13 @@ includes an SDK header, so it builds natively and runs under Unity in CI.
 ```
 TIM3 CC4 interrupt (1 kHz, fixed PWM phase) ─> TouchKey sample ─> queue
                                                                     │
-main loop ── touch task ─> touch_gate (closed during an alert) ─> touch_detector
+main loop ── touch task ─> touch_gate (closed while the lamp breathes) ─> touch_detector
                              ─> short/long press ─> lamp_fsm: touch cycle, touch mode
+                             ─> finger on the lid ─> auto_off
           ── ALS task (100 ms) ─> VEML7700 count at one range, every 400 ms
                                      ─> lux ─> brightness
-          ── output task (10 ms) ─> palette, color calibration ─> led_output:
-                                     level, fade, alert breath, power cap,
+          ── output task (10 ms) ─> auto_off, palette, color calibration ─> led_output:
+                                     level, fade, alert or warning breath, power cap,
                                      light tables ─> duties in 1/16 tick ─> led_pwm
           ── usb task ─> TinyUSB, link state (unconfigured/configured/suspended)
           ── host task ─> commands, STATE notifications, telemetry, end of an
@@ -162,7 +163,8 @@ which `GAMUT` tells the host) takes the least white that brings it inside,
 which keeps its hue. The matrix and the tables come from a measured calibration
 ([bringup.md](bringup.md#led-calibration)). An alert (`alert`) moves the
 perceived brightness of the lamp color along a smoothstep, after the fade,
-up from a dim lamp and down from a bright one.
+up from a dim lamp and down from a bright one. The warning of the auto-off
+(`auto_off`) breathes the same way.
 
 ### Touch detection
 
@@ -177,8 +179,9 @@ time, so that it cannot drift under the hand and blunt the next touch.
 
 The sensitivity correction of the host multiplies the press, release and
 rise thresholds by `(100 − percent) / 100`; a change during a press waits
-for its release. During an alert, `touch_gate` keeps feeding the detector
-but passes no gesture, nor the release of a press that outlived the alert.
+for its release. During an alert or the warning of the auto-off,
+`touch_gate` keeps feeding the detector but passes no gesture, nor the
+release of a press that outlived the breaths.
 
 ### Testing
 

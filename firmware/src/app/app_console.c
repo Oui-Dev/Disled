@@ -12,6 +12,7 @@
 
 #include "app_config.h"
 #include "app_context.h"
+#include "bsp/bsp_time.h"
 #include "diag/console.h"
 #include "drivers/led_pwm.h"
 #include "time_utils.h"
@@ -149,6 +150,24 @@ static void cmd_alert(int argc, char **argv)
     }
     const proto_status_t status = app_alert(0, (uint8_t)count, (uint16_t)period);
     console_printf(status == PROTO_OK ? "ok\r\n" : "the lamp is off\r\n");
+}
+
+/* Tests the auto-off without waiting 2 h. The wait starts once the host,
+ * the console with it, has left. A minute at least, longer than any alert
+ * of a host that leaves (task_output()). */
+static void cmd_autooff(int argc, char **argv)
+{
+    static auto_off_config_t config; /* auto_off keeps a pointer to it */
+    const uint32_t max_s = app_auto_off_config.idle_ms / 1000u;
+    uint32_t seconds = 0;
+    if (argc != 2 || !parse_u32(argv[1], &seconds) || seconds < 60u || seconds > max_s) {
+        console_printf("usage: autooff <60-%lu s>\r\n", (unsigned long)max_s);
+        return;
+    }
+    config = app_auto_off_config;
+    config.idle_ms = seconds * 1000u;
+    auto_off_init(&app.auto_off, &config, bsp_time_ms());
+    console_printf("ok\r\n");
 }
 
 static void cmd_watch(int argc, char **argv)
@@ -307,6 +326,7 @@ static const console_command_t commands[] = {
     { "watch", "<ms>|off", "print touch, light and current periodically", cmd_watch },
     { "cap", "<mA>|off", "override the LED current cap (thermal test only)", cmd_cap },
     { "alert", "[breaths] [period ms]", "breathe like an alert from the host", cmd_alert },
+    { "autooff", "<s>", "auto-off s after the host leaves (test)", cmd_autooff },
     { "raw", "<r> <g> <b>|off", "set the LED duties in sub-ticks (calibration)", cmd_raw },
     { "pat", "<i> <r> <g> <b>|on <n>|off", "cycle n periods of whole ticks (calibration)",
       cmd_pat },

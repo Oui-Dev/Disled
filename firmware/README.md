@@ -2,10 +2,11 @@
 
 This is the firmware of the CH32V203G6U6 on the Disled board: lamp state
 machine, custom colors and touch cycle set by the host, capacitive touch,
-ambient light, LED output with a current cap, alerts, and version 2 of the
-USB HID protocol. It is written in C11 on the WCH NoneOS SDK and TinyUSB,
-and built with PlatformIO. It stores nothing in flash: the host sends its
-colors and settings again at every connection.
+ambient light, LED output with a current cap, alerts, the auto-off of a
+lamp left without a host, and version 3 of the USB HID protocol. It is
+written in C11 on the WCH NoneOS SDK and TinyUSB, and built with
+PlatformIO. It stores nothing in flash: the host sends its colors and
+settings again at every connection.
 
 ## Quick start
 

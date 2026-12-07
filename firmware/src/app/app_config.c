@@ -208,3 +208,13 @@ const self_test_config_t app_self_test_config = {
     .touch_idle_min = 1000,
     .touch_idle_max = 3800,
 };
+
+/* Auto-off after 2 h without a host or a touch: a color set on the lid lasts
+ * through a long meeting, and a lamp left on a monitor whose laptop went
+ * home goes dark early in the evening. The warning is the breath of the
+ * app's alerts, ten times over: 15 s to notice it and touch the lid. */
+const auto_off_config_t app_auto_off_config = {
+    .idle_ms = 2u * 60u * 60u * 1000u,
+    .warning_period_ms = APP_ALERT_DEFAULT_PERIOD_MS,
+    .warning_breaths = 10,
+};

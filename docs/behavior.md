@@ -47,7 +47,8 @@ app keeps the mode with a command every 3 s.
 During an alert the touch does nothing, in both modes: no color change and
 no power change, though the host still hears of a short press. A press
 still held when the alert ends does nothing either, not even at its
-release, and the host does not hear of it.
+release, and the host does not hear of it. During the breaths that warn of
+the [auto-off](#auto-off), a touch only keeps the lamp on.
 
 ## Host control (USB HID)
 
@@ -104,7 +105,7 @@ the lamp off, a USB suspend and the self-test end it.
 
 | USB state | When | Lamp | Touch | LED current cap |
 |---|---|---|---|---|
-| `UNCONFIGURED` | Power-up, plain charger, hub without a host | Works locally | Active | 70 mA |
+| `UNCONFIGURED` | Power-up, plain charger, hub without a host | Works locally, off after 2 h without a touch ([auto-off](#auto-off)) | Active | 70 mA |
 | `CONFIGURED` | Enumerated by a host | Normal | Active | 125 mA |
 | `SUSPENDED` | Host asleep, or on Windows no program holds the lamp open | Off at once | Ignored | 0 |
 
@@ -124,6 +125,26 @@ the firmware scales the three channels down together, which keeps the hue.
 A pure color fits within 125 mA. Warm white would draw about 150 mA at
 100 %: it keeps about 80 % of its power with a host, and less than half
 without one.
+
+## Auto-off
+
+A lamp that no host drives, its USB link unconfigured, as on a phone
+charger or on the hub of a monitor whose computer left, turns itself off
+after 2 h without a touch. It warns first: for 15 s it breathes over its
+color as during an alert, 10 breaths of 1.5 s. A finger on the lid stops
+the breaths at once and keeps the lamp on, and does nothing else: no color
+change and no power change, not even at its release. Otherwise the lamp
+turns off at the end of the breaths.
+
+The 2 h start again at every touch, even one that changes nothing, and
+whenever the USB link changes, as when the computer leaves. A lamp with a
+host never turns itself off, since the sleep of the host turns it off, and
+a host that comes back during the breaths stops them.
+
+A lamp that turned itself off turns on again in its last color as soon as
+a host configures it, as when the computer is plugged into the monitor
+again. A lamp turned off by a long press stays off, as does one turned on
+and off again since the auto-off.
 
 ## Self-test (production)
 
@@ -198,3 +219,9 @@ lamp that no program holds open
     short press switches it between Available and Busy, though the lamp
     itself ignores short presses in this mode. During an alert, such as one
     of Claude Code, a short press still switches it, and the breaths go on.
+23. With the debug build, plug the lamp into a powered hub, such as that of
+    a monitor, with the computer on the hub, and type `autooff 60` in the
+    console. Unplug the computer from the hub: a minute later the lamp
+    breathes for 15 s, then turns off. Plug the computer back in: the lamp
+    turns on in its last color. Unplug it again, and touch the lid during
+    the breaths: they stop, the color stays, and the lamp stays on.
