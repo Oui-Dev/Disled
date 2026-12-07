@@ -56,7 +56,7 @@ zip = { version = "^9.9.0", default-features = false, features = ["deflate-flate
 # their process group elsewhere, and on Linux the death signal of the app.
 # On Windows, the calls come from the capture sessions of WASAPI.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "^0.62.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Variant"] }
+windows = { version = "^0.101.0", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Variant"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "^0.2.191"
