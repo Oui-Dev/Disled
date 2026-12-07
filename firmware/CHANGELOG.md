@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.1.0](https://github.com/Oui-Dev/Disled/compare/fw-v3.0.0...fw-v3.1.0) (2026-12-07)
+
+
+### 🚀 Enhancements
+
+* **firmware:** a lamp left without a computer turns itself off after 2 h without a touch ([1dcd307](https://github.com/Oui-Dev/Disled/commit/1dcd30777a219bf49c38c1d8ecddb66a2c5e2e69))
+
+
+### 🩹 Fixes
+
+* **deps:** update the dependencies of the app, the firmware tools and Rust ([409f9ca](https://github.com/Oui-Dev/Disled/commit/409f9cad35fd8a84c238b905eda8d77d1152868f))
+
 ## [3.0.0](https://github.com/Oui-Dev/Disled/compare/fw-v2.2.1...fw-v3.0.0) (2026-11-23)
 
 
