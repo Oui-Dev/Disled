@@ -73,8 +73,8 @@ with `"source":"touch"`, and no `touch`.
 
 - During the self-test of the Diagnostics window, the touch belongs to the
   test: no `touch` comes.
-- A press is news only while it is fresh: a program that does not run when
-  it happens never reads it, and one that reads late gets the last 16.
+- A program never reads a press made while it was not running. One that
+  reads late gets the last 16 presses.
 
 ## Reading the input
 

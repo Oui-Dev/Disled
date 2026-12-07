@@ -32,7 +32,7 @@ variables:
 
 | Variable | Value |
 |---|---|
-| `DISLED_API` | `1`, the version of the plugin API |
+| `DISLED_API` | `2`, the version of the plugin API |
 | `DISLED_PLUGIN_ID` | the id of the plugin |
 | `DISLED_PLUGIN_DATA` | a folder of its own for its data, outside the plugin folder, which Disled creates |
 | `DISLED_LANG` | `fr` or `en`, the language of the app |

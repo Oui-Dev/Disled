@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-//! The manifest of a plugin, `plugin.json`, in version 1 of the plugin API:
+//! The manifest of a plugin, `plugin.json`, in version 2 of the plugin API:
 //! who made it, what it can do, its states and their colors, how it talks
 //! to Disled, and its installation note. Unknown fields are ignored, so that
-//! version 1 reads richer manifests. A manifest that breaks a rule leaves
+//! version 2 reads richer manifests. A manifest that breaks a rule leaves
 //! the plugin unreadable, for one reason.
 
 use std::io::ErrorKind;

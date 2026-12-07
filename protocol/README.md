@@ -222,9 +222,8 @@ presses send none: the `STATE` they cause tells of them.
 
 The lamp sends no `TOUCH` during a self-test, which takes the touch, nor
 while the USB link is not configured. A `TOUCH` that cannot leave within
-500 ms, as when no host reads the lamp, is dropped: a press is news only
-while it is fresh. Bit 12 of the `INFO` capabilities announces the
-message.
+500 ms, as when no host reads the lamp, is dropped. Bit 12 of the `INFO`
+capabilities announces the message.
 
 ### SELF_TEST sequence
 
