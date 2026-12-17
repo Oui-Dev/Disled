@@ -34,7 +34,7 @@ typedef enum {
 /* Where the idle signal lies, for the baseline. */
 typedef enum {
     TOUCH_ZONE_NONE = 0, /* the baseline follows the signal */
-    TOUCH_ZONE_NEAR,     /* proximity band: baseline frozen up to object_ms */
+    TOUCH_ZONE_NEAR,     /* proximity band: frozen up to object_ms without a tap */
     TOUCH_ZONE_INVERTED, /* above the baseline: frozen up to inverted_ms */
 } touch_zone_t;
 
@@ -50,7 +50,7 @@ typedef struct {
     uint16_t debounce_ms;        /* a change must hold this long */
     uint16_t rearm_ms;           /* after a release, no new press before this */
     uint16_t long_press_ms;      /* contact time of a long press */
-    uint16_t object_ms;          /* contact or proximity time that means "object" */
+    uint16_t object_ms;          /* contact, or proximity without a tap: "object" */
     uint16_t inverted_permille;  /* rise above baseline that means "recalibrate" */
     uint16_t inverted_ms;        /* how long the rise must hold */
 } touch_config_t;

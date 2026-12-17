@@ -432,6 +432,7 @@ sees, and helps to report a problem.
 | The lamp turns off by itself | An object laid on the lid turns it off after 2 s. At a high touch sensitivity, a hand held above the lid can too. Without a computer, it turns off after 2 h without a touch ([Auto-off](#the-lamp)). |
 | The lamp is off and its touch does nothing (Windows) | Disled is not running, so Windows put the lamp to sleep. Start Disled ([On Windows, keep the app running](#the-lamp)). |
 | A short touch does nothing | The lamp follows an integration: hold for 2 s to turn it off or on, or choose **Manual** with the mode button. |
+| Light or quick taps do not count | Move **Touch sensitivity** toward **More sensitive** a step at a time ([Settings](#settings)), for instance on a laptop on battery, where the touch can read weaker. Between quick taps, lift your hand clear of the lid: a tap counts by how far it rises above the hand. |
 | The lamp stays in a call | An app keeps the microphone open, such as a browser tab or an assistant that waits for its wake word. Close it, or turn **Microphone in use** off. |
 | The **Calls** group is missing | macOS needs version 14.2 or later, and Linux the `libpulse0` package. |
 | An integration receives nothing | Check that its plugin is enabled and that its note was followed. A program that goes through a proxy must leave `127.0.0.1` out of it ([plugins](plugins/events.md#behind-a-proxy)). |

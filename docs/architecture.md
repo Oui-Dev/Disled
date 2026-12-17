@@ -174,8 +174,12 @@ must reach an absolute threshold **and** rise above the floor, the lowest
 value of the last 320 ms. It ends halfway back down, or under the absolute
 release threshold. A hand resting near the lid lifts the signal to the
 level of a light touch, and only this rise separates the taps on top of it.
-The baseline freezes while a hand is near, until it stays for the object
-time, so that it cannot drift under the hand and blunt the next touch.
+The baseline freezes while a hand is near, so that it cannot drift under the
+hand and blunt the next touch. It takes the hand for an object only once it
+stays the object time without a tap: a rise of half a press, even one too
+light to fire, starts the wait again. It follows the signal again once the
+last 320 ms are clear of the hand, so that a finger leaving after each tap
+does not pull it down.
 
 The sensitivity correction of the host multiplies the press, release and
 rise thresholds by `(100 − percent) / 100`; a change during a press waits

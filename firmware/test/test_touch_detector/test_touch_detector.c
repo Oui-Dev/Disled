@@ -254,6 +254,41 @@ static void test_taps_with_the_hand_resting_near_the_lid(void)
     TEST_ASSERT_EQUAL_UINT(0, long_presses);
 }
 
+static void test_a_tap_short_of_a_press_restarts_the_hand_near_the_lid_delay(void)
+{
+    /* The hand rests at 30 per mille and taps to 45, short of the floor plus
+     * the rise, for longer than an object takes: the baseline keeps waiting. */
+    hold((uint16_t)(BASELINE - 60u), 500);
+    for (int i = 0; i < 14; i++) {
+        hold((uint16_t)(BASELINE - 90u), 150);
+        hold((uint16_t)(BASELINE - 60u), 700);
+    }
+    TEST_ASSERT_EQUAL_UINT(0, short_presses + long_presses);
+    TEST_ASSERT_EQUAL_UINT16(0, touch_detector_recalibrations(&td));
+    TEST_ASSERT_EQUAL_UINT16(BASELINE, touch_detector_baseline(&td));
+
+    /* The hand left: a touch keeps its full drop. */
+    hold(BASELINE, 300);
+    hold(TOUCHED, 300);
+    TEST_ASSERT_EQUAL_INT16(50, touch_detector_delta_permille(&td));
+}
+
+static void test_a_finger_that_leaves_does_not_pull_the_baseline_down(void)
+{
+    /* Between fast taps the finger stays at 8 per mille, under the proximity
+     * band, too briefly for the baseline to follow it. */
+    for (int i = 0; i < 20; i++) {
+        hold(TOUCHED, 150);
+        hold(dropped(8), 250);
+    }
+    TEST_ASSERT_EQUAL_UINT(20, short_presses);
+    TEST_ASSERT_EQUAL_UINT16(BASELINE, touch_detector_baseline(&td));
+
+    /* A level that stays is still followed. */
+    hold(dropped(8), 3000);
+    TEST_ASSERT_UINT16_WITHIN(4, dropped(8), touch_detector_baseline(&td));
+}
+
 static void test_long_press_with_the_hand_resting_near_the_lid(void)
 {
     hold((uint16_t)(BASELINE - 60u), 500);
@@ -479,6 +514,8 @@ int main(void)
     RUN_TEST(test_a_rise_after_a_hand_near_the_lid_waits_its_own_delay);
     RUN_TEST(test_a_press_restarts_the_hand_near_the_lid_delay);
     RUN_TEST(test_taps_with_the_hand_resting_near_the_lid);
+    RUN_TEST(test_a_tap_short_of_a_press_restarts_the_hand_near_the_lid_delay);
+    RUN_TEST(test_a_finger_that_leaves_does_not_pull_the_baseline_down);
     RUN_TEST(test_long_press_with_the_hand_resting_near_the_lid);
     RUN_TEST(test_blip_right_after_a_release_is_ignored);
     RUN_TEST(test_a_consumed_touch_fires_nothing);
