@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.1](https://github.com/Oui-Dev/Disled/compare/fw-v3.1.0...fw-v3.1.1) (2026-12-17)
+
+
+### 🩹 Fixes
+
+* **firmware:** a hand that taps near the lid no longer moves the touch baseline ([e341836](https://github.com/Oui-Dev/Disled/commit/e341836f2695b17da2d7b1599b60702be7a9def6))
+
 ## [3.1.0](https://github.com/Oui-Dev/Disled/compare/fw-v3.0.0...fw-v3.1.0) (2026-12-07)
 
 
