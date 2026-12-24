@@ -104,7 +104,7 @@ static void hold(uint16_t raw, uint32_t duration_ms)
     }
 }
 
-/* A press, then the finger away past the debounce and the rearm delay. */
+/* A press, then the finger away past the debounce. */
 static void press(uint32_t duration_ms)
 {
     hold(TOUCHED, duration_ms);

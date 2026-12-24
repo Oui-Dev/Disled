@@ -17,7 +17,9 @@
  * finger on the ring reads 182 to 198, a light tap in the center 69 to 105, a
  * hand held 1 cm above 80 to 89, the idle noise about 6 (peaks under 15). A
  * finger lands faster than a hand nears, so the rise above the floor (50)
- * tells them apart. A 60 ms debounce misses light taps over the ring's hole.
+ * tells them apart. A 60 ms debounce misses light taps over the ring's hole. A
+ * quick tap lasts 100 to 160 ms, and the finger may then stay 1 cm above the lid
+ * until the next one: in its first 500 ms, a press ends at half of its height.
  * The touch sensitivity setting of the desktop app scales press, release and
  * rise from 50 to 150 %, and never takes the release under 1.5 times the
  * proximity band. test_app_config plays these touches through the settings. */
@@ -36,7 +38,7 @@ const touch_config_t app_touch_config = {
     .press_rise_permille = 50,
     .proximity_permille = 10, /* rest noise and the LED on/off shift stay below */
     .debounce_ms = 40,        /* the noise stays far below */
-    .rearm_ms = 100,          /* fast taps come 260 ms apart */
+    .tap_ms = 500,
     .long_press_ms = 2000,
     .object_ms = 10000,
     .inverted_permille = 30,

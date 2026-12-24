@@ -29,7 +29,7 @@ typedef struct {
 static const option_t options[] = {
     { "press", &config.press_permille },     { "release", &config.release_permille },
     { "rise", &config.press_rise_permille }, { "proximity", &config.proximity_permille },
-    { "debounce", &config.debounce_ms },     { "rearm", &config.rearm_ms },
+    { "debounce", &config.debounce_ms },     { "tap", &config.tap_ms },
     { "long", &config.long_press_ms },       { "object", &config.object_ms },
 };
 
@@ -61,7 +61,7 @@ int main(int argc, char **argv)
     if (argc < 2) {
         fprintf(stderr,
                 "usage: touch_replay <recording> [name=value ...]\n"
-                "names: press release rise proximity debounce rearm long object (per mille, ms)\n"
+                "names: press release rise proximity debounce tap long object (per mille, ms)\n"
                 "       sensitivity (percent, -50 to 50)\n");
         return 2;
     }

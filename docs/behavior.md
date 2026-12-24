@@ -29,7 +29,9 @@ until it restarts.
 | Long press (held for 2 s) | Turns off at 2 s, while the finger is still down | Turns on at 2 s, with the last color |
 | Contact longer than 10 s | Taken for an object on the lid: no further action, and the baseline recalibrates | Same |
 
-Each contact triggers at most one action. Releasing the touch re-arms it.
+Each contact triggers at most one action. In its first half second it ends
+as soon as the signal of the finger has halved, so that quick taps count even
+when the finger stays near the lid between them.
 
 The lamp tells the host of every short press, whatever it does with it: in
 both modes, on or off, and during an alert. The desktop app hands these

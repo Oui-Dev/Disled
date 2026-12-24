@@ -141,6 +141,9 @@ board ground and doubles the drop, which hides a weak signal.
       on, and a phone left on the lid fires once, then the lamp ignores it.
 - [ ] Twenty light, quick taps with the hand resting near the lid: one
       color step per tap, no skipped color, no long press.
+- [ ] Ten firm taps, four a second, the finger staying about 1 cm above the
+      lid between them: one color step per tap. Then one tap, and the
+      finger stays there for a second: one step.
 - [ ] `set sensitivity 50`, then `set sensitivity -50`: each answers with
       the press, release and rise thresholds scaled by the correction. A
       light tap fires at +50 %, and misses more often at −50 %.

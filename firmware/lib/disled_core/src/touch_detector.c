@@ -25,18 +25,22 @@ static void rebaseline(touch_detector_t *td)
     }
 }
 
+/* The next press rises from `drop`, or from lower. */
+static void restart_range(touch_detector_t *td, int16_t drop)
+{
+    for (size_t i = 0; i < TOUCH_FLOOR_WINDOWS; i++) {
+        td->recent[i] = drop;
+    }
+}
+
 static void reset_contact(touch_detector_t *td)
 {
     td->pending = false;
     td->long_fired = false;
-    td->rearming = false;
     td->zone = TOUCH_ZONE_NONE;
     td->delta_permille = 0;
-    for (size_t i = 0; i < TOUCH_FLOOR_WINDOWS; i++) {
-        td->recent[i] = 0;
-    }
-    td->recent_next = 0;
-    td->press_floor = 0;
+    restart_range(td, 0);
+    td->clear_windows = TOUCH_FLOOR_WINDOWS;
 }
 
 void touch_detector_init(touch_detector_t *td, const touch_config_t *config)
@@ -75,7 +79,8 @@ static int16_t compute_delta_permille(const touch_detector_t *td)
     return (int16_t)permille;
 }
 
-/* Lowest and highest drops of the last TOUCH_FLOOR_WINDOWS windows. */
+/* Lowest and highest drops of the last TOUCH_FLOOR_WINDOWS windows, since the
+ * last release. */
 typedef struct {
     int16_t floor;
     int16_t peak;
@@ -99,7 +104,6 @@ static recent_range_t recent_range(const touch_detector_t *td)
 static void track_baseline(touch_detector_t *td, uint32_t now_ms)
 {
     const touch_config_t *cfg = td->config;
-    const recent_range_t recent = recent_range(td);
 
     /* A hand near the lid would pull the baseline down and blunt the next
      * touches: hold it, unless the hand stays as long and as still as an
@@ -117,8 +121,8 @@ static void track_baseline(touch_detector_t *td, uint32_t now_ms)
         hold_ms = cfg->inverted_ms;
     }
     const int32_t half_rise = (int32_t)touch_detector_thresholds(td).rise / 2;
-    const bool tapping =
-        zone == TOUCH_ZONE_NEAR && (int32_t)td->delta_permille - (int32_t)recent.floor >= half_rise;
+    const bool tapping = zone == TOUCH_ZONE_NEAR &&
+                         (int32_t)td->delta_permille - (int32_t)recent_range(td).floor >= half_rise;
     if (zone != td->zone || tapping) {
         td->zone = zone;
         td->zone_since_ms = now_ms;
@@ -132,7 +136,7 @@ static void track_baseline(touch_detector_t *td, uint32_t now_ms)
     /* Nor does it follow the signal until the last TOUCH_FLOOR_WINDOWS
      * windows are clear of the hand: the windows of a finger that leaves
      * would pull it down a little at each tap. */
-    if (recent.peak >= (int32_t)cfg->proximity_permille) {
+    if (td->clear_windows < TOUCH_FLOOR_WINDOWS) {
         return;
     }
 
@@ -154,17 +158,21 @@ static bool update_contact(touch_detector_t *td, uint32_t now_ms)
     const touch_config_t *cfg = td->config;
     const touch_thresholds_t t = touch_detector_thresholds(td);
     const bool contact = td->state == TOUCH_STATE_PRESSED;
-    const int32_t rise = (int32_t)t.rise;
-    const int32_t press = max_i32((int32_t)t.press, (int32_t)recent_range(td).floor + rise);
-    const int32_t release = max_i32((int32_t)t.release, (int32_t)td->press_floor + rise / 2);
-    bool raw_contact = contact ? (td->delta_permille > release) : (td->delta_permille >= press);
-
-    if (td->rearming) {
-        if (time_elapsed_ms(now_ms, td->release_ms) < cfg->rearm_ms) {
-            raw_contact = false; /* too soon after the last release */
-        } else {
-            td->rearming = false;
+    const int32_t delta = (int32_t)td->delta_permille;
+    bool raw_contact;
+    if (contact) {
+        /* The finger of a quick tap often stays near the lid, above any fixed
+         * release: a tap ends once it has lost half of its height. A longer
+         * press keeps the lower release, for a finger that relaxes. */
+        int32_t height = (int32_t)t.rise;
+        if (time_elapsed_ms(now_ms, td->press_start_ms) < cfg->tap_ms) {
+            td->press_peak = (int16_t)max_i32((int32_t)td->press_peak, delta);
+            height = max_i32(height, (int32_t)td->press_peak - (int32_t)td->press_floor);
         }
+        raw_contact = delta > max_i32((int32_t)t.release, (int32_t)td->press_floor + height / 2);
+    } else {
+        raw_contact =
+            delta >= max_i32((int32_t)t.press, (int32_t)recent_range(td).floor + (int32_t)t.rise);
     }
 
     if (raw_contact == contact) {
@@ -181,8 +189,8 @@ static bool update_contact(touch_detector_t *td, uint32_t now_ms)
     }
     td->pending = false;
     if (!raw_contact) {
-        td->rearming = true;
-        td->release_ms = now_ms;
+        /* A finger that lingers near the lid after a tap is not another one. */
+        restart_range(td, td->delta_permille);
     }
     return true;
 }
@@ -211,6 +219,11 @@ static touch_event_t process_window(touch_detector_t *td, uint32_t now_ms)
     td->delta_permille = compute_delta_permille(td);
     td->recent[td->recent_next] = td->delta_permille;
     td->recent_next = (uint8_t)((td->recent_next + 1u) % TOUCH_FLOOR_WINDOWS);
+    if (td->delta_permille >= (int32_t)cfg->proximity_permille) {
+        td->clear_windows = 0;
+    } else if (td->clear_windows < TOUCH_FLOOR_WINDOWS) {
+        td->clear_windows++;
+    }
     const uint32_t contact_start_ms = td->pending_since_ms;
     const bool flipped = update_contact(td, now_ms);
 
@@ -221,7 +234,10 @@ static touch_event_t process_window(touch_detector_t *td, uint32_t now_ms)
             td->press_start_ms = contact_start_ms;
             td->long_fired = false;
             td->zone = TOUCH_ZONE_NONE;
-            td->press_floor = recent_range(td).floor;
+            /* The peak of a very short tap comes before the end of the debounce. */
+            const recent_range_t recent = recent_range(td);
+            td->press_floor = recent.floor;
+            td->press_peak = recent.peak;
         } else if (!td->pending) {
             track_baseline(td, now_ms);
         }

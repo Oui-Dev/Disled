@@ -298,16 +298,6 @@ static void test_long_press_with_the_hand_resting_near_the_lid(void)
     TEST_ASSERT_EQUAL_UINT(0, short_presses);
 }
 
-static void test_blip_right_after_a_release_is_ignored(void)
-{
-    hold(TOUCHED, 300);
-    hold(BASELINE, 80); /* released after the debounce */
-    TEST_ASSERT_EQUAL_UINT(1, short_presses);
-    hold(TOUCHED, 80); /* within the re-arm delay */
-    hold(BASELINE, 300);
-    TEST_ASSERT_EQUAL_UINT(1, short_presses);
-}
-
 static void test_a_consumed_touch_fires_nothing(void)
 {
     /* Consumed once pressed. */
@@ -429,10 +419,11 @@ static void test_a_correction_during_a_press_waits_for_its_release(void)
 static void test_a_correction_during_a_press_waits_with_the_hand_near_the_lid(void)
 {
     /* The hand rests 35 per mille down: a press asks for 53, the floor and
-     * the rise, and its release for 44, the floor and half the rise. */
+     * the rise, and past the time of a tap its release for 44, the floor and
+     * half the rise. */
     start(0);
     hold(dropped(35), 500);
-    hold(dropped(70), 300);
+    hold(dropped(70), 600);
     hold(dropped(46), 200); /* the finger relaxes, still down */
     TEST_ASSERT_EQUAL(TOUCH_STATE_PRESSED, touch_detector_state(&td));
 
@@ -517,7 +508,6 @@ int main(void)
     RUN_TEST(test_a_tap_short_of_a_press_restarts_the_hand_near_the_lid_delay);
     RUN_TEST(test_a_finger_that_leaves_does_not_pull_the_baseline_down);
     RUN_TEST(test_long_press_with_the_hand_resting_near_the_lid);
-    RUN_TEST(test_blip_right_after_a_release_is_ignored);
     RUN_TEST(test_a_consumed_touch_fires_nothing);
     RUN_TEST(test_no_correction_keeps_the_configured_thresholds);
     RUN_TEST(test_every_correction_keeps_the_hysteresis_above_the_noise);

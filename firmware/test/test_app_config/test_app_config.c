@@ -294,6 +294,90 @@ static void test_a_hand_above_the_lid_may_count_from_plus_25(void)
     }
 }
 
+/* A firm tap of 160 ms that leaves the finger `near` the lid, per mille. */
+static void tap(uint32_t near)
+{
+    ramp(near, 150, 40);
+    hold(dropped(150), 80);
+    ramp(150, near, 40);
+}
+
+static void test_quick_taps_count_with_the_finger_near_the_lid(void)
+{
+    /* Four taps a second. 1 cm above the lid the finger reads 60 to 80 per
+     * mille, over the release threshold. */
+    for (uint32_t near = 0; near <= 70; near += 10) {
+        start(0);
+        for (int i = 0; i < 10; i++) {
+            tap(near);
+            hold(dropped(near), 90);
+        }
+        hold(BASELINE, 500);
+        snprintf(message, sizeof message, "%u per mille between taps", (unsigned)near);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(10, short_presses, message);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, long_presses, message);
+    }
+}
+
+static void test_a_finger_that_lingers_after_a_tap_counts_once(void)
+{
+    /* Still over the press threshold once the tap has ended. */
+    for (uint32_t near = 40; near <= 100; near += 10) {
+        start(0);
+        tap(near);
+        hold(dropped(near), 1500);
+        ramp(near, 0, 200);
+        hold(BASELINE, 500);
+        snprintf(message, sizeof message, "a finger that stays %u per mille down", (unsigned)near);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(1, short_presses, message);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, long_presses, message);
+    }
+}
+
+static void test_a_tap_is_as_high_as_its_peak(void)
+{
+    /* A very short tap peaks before the end of the debounce. */
+    start(0);
+    hold(dropped(110), 20);
+    hold(dropped(190), 20);
+    hold(dropped(150), 20);
+    hold(dropped(80), 2500);
+    TEST_ASSERT_EQUAL_UINT(1, short_presses);
+    TEST_ASSERT_EQUAL_UINT(0, long_presses);
+
+    /* A slower one peaks after it. */
+    start(0);
+    hold(dropped(100), 100);
+    hold(dropped(190), 40);
+    hold(dropped(90), 2500);
+    TEST_ASSERT_EQUAL_UINT(1, short_presses);
+    TEST_ASSERT_EQUAL_UINT(0, long_presses);
+}
+
+static void test_a_light_press_after_a_firm_tap_is_judged_on_its_own_height(void)
+{
+    start(0);
+    hold(dropped(190), 160);
+    hold(BASELINE, 400);
+    hold(dropped(90), 2400);
+    hold(BASELINE, 500);
+    TEST_ASSERT_EQUAL_UINT(1, short_presses);
+    TEST_ASSERT_EQUAL_UINT(1, long_presses);
+}
+
+static void test_a_finger_that_relaxes_still_makes_a_long_press(void)
+{
+    /* It loses two thirds of its signal once past the time of a tap. */
+    start(0);
+    hold(dropped(170), 600);
+    ramp(170, 57, 200);
+    hold(dropped(57), 1300);
+    TEST_ASSERT_EQUAL_UINT(0, short_presses);
+    TEST_ASSERT_EQUAL_UINT(1, long_presses);
+    hold(BASELINE, 500);
+    TEST_ASSERT_EQUAL_UINT(0, short_presses);
+}
+
 static void test_the_ends_of_the_range_on_the_measured_board(void)
 {
     /* Most sensitive: a minute of idle noise at the desk fires nothing, and
@@ -334,6 +418,11 @@ int main(void)
     RUN_TEST(test_every_correction_keeps_the_hysteresis_above_the_noise);
     RUN_TEST(test_a_weak_tap_counts_from_plus_30);
     RUN_TEST(test_a_hand_above_the_lid_may_count_from_plus_25);
+    RUN_TEST(test_quick_taps_count_with_the_finger_near_the_lid);
+    RUN_TEST(test_a_finger_that_lingers_after_a_tap_counts_once);
+    RUN_TEST(test_a_tap_is_as_high_as_its_peak);
+    RUN_TEST(test_a_light_press_after_a_firm_tap_is_judged_on_its_own_height);
+    RUN_TEST(test_a_finger_that_relaxes_still_makes_a_long_press);
     RUN_TEST(test_the_ends_of_the_range_on_the_measured_board);
     return UNITY_END();
 }
