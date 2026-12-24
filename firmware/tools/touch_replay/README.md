@@ -26,7 +26,7 @@ gcc -std=c11 -O2 -I../../lib/disled_core/include -I../../src \
 ```
 
 Settings: `press`, `release`, `rise`, `proximity` (per mille), `debounce`,
-`rearm`, `long`, `object` (ms). The defaults are those of the lamp,
+`tap`, `long`, `object` (ms). The defaults are those of the lamp,
 `app_touch_config` in `src/app/app_config.c`.
 
 `sensitivity` (percent, −50 to 50) applies the correction of the desktop

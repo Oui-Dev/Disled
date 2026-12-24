@@ -13,9 +13,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* A press must also rise above the floor, the lowest drop of the last 16 windows,
- * or the taps on a hand resting near the lid would merge into one long press. A
- * tap rises in 40 to 100 ms, a hand settling near the lid more slowly. */
+/* A press must also rise above the floor, the lowest drop of the last 16 windows
+ * since the last release, or the taps on a hand resting near the lid would merge
+ * into one long press. A tap rises in 40 to 100 ms, a hand settling near the lid
+ * more slowly. */
 #define TOUCH_FLOOR_WINDOWS 16u
 
 typedef enum {
@@ -44,11 +45,12 @@ typedef struct {
     uint8_t baseline_shift;      /* baseline time constant: 2^shift windows */
     uint16_t press_permille;     /* drop that starts a touch */
     uint16_t release_permille;   /* drop under which the touch ends */
-    /* Rise above the floor that starts a touch; it ends at half of it. */
+    /* Rise above the floor that starts a touch; it ends at half of it, or at
+     * half of what the touch itself rose in its first tap_ms. */
     uint16_t press_rise_permille;
     uint16_t proximity_permille; /* drop that freezes the baseline (hand near) */
     uint16_t debounce_ms;        /* a change must hold this long */
-    uint16_t rearm_ms;           /* after a release, no new press before this */
+    uint16_t tap_ms;             /* longer than a quick tap */
     uint16_t long_press_ms;      /* contact time of a long press */
     uint16_t object_ms;          /* contact, or proximity without a tap: "object" */
     uint16_t inverted_permille;  /* rise above baseline that means "recalibrate" */
@@ -87,9 +89,9 @@ typedef struct {
     int16_t recent[TOUCH_FLOOR_WINDOWS];
     uint8_t recent_next;
     int16_t press_floor;
-    bool long_fired; /* also set by touch_detector_consume() */
-    bool rearming;   /* a release happened less than rearm_ms ago */
-    uint32_t release_ms;
+    int16_t press_peak;    /* highest drop of the touch under way */
+    uint8_t clear_windows; /* in a row without a hand near, TOUCH_FLOOR_WINDOWS at most */
+    bool long_fired;       /* also set by touch_detector_consume() */
     touch_zone_t zone;
     uint32_t zone_since_ms;
     uint16_t recalibrations; /* automatic re-baselines since init */
