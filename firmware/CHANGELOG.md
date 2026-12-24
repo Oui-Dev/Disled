@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.2](https://github.com/Oui-Dev/Disled/compare/fw-v3.1.1...fw-v3.1.2) (2026-12-24)
+
+
+### 🩹 Fixes
+
+* **firmware:** quick taps count even when the finger stays near the lid ([e6d48ba](https://github.com/Oui-Dev/Disled/commit/e6d48ba5b526912b890db5eea46c1576c7877966))
+
 ## [3.1.1](https://github.com/Oui-Dev/Disled/compare/fw-v3.1.0...fw-v3.1.1) (2026-12-17)
 
 
