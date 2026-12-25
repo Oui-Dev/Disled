@@ -11,16 +11,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, ensure};
 use disled_flash::firmware::{self as files, file_name, signature_name};
 use disled_flash::wchisp::{self, Probe, Stage, Wchisp};
 use parking_lot::Mutex;
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
-use crate::device::DeviceHandle;
+use crate::lamp::Lamp;
 use crate::net::{MAX_SIGNATURE, fetch, get_at_most};
-use crate::updates::now;
+use crate::published::Published;
+use crate::updates::{Check, UpdateStatus, run_check};
 
 pub(crate) const EVENT_STATUS: &str = "firmware-status";
 
@@ -123,15 +125,18 @@ fn next_page(link: &str) -> Option<String> {
     })
 }
 
+fn parse(version: &str) -> anyhow::Result<Version> {
+    Version::parse(version).with_context(|| format!("{version} is not a firmware version"))
+}
+
 /// The release page of a firmware version on GitHub, built only from a
 /// valid version, so that no window can open an address of its choice.
-pub fn release_page(version: &str) -> Result<String, String> {
-    let version =
-        Version::parse(version).map_err(|_| format!("{version} is not a firmware version"))?;
+pub fn release_page(version: &str) -> anyhow::Result<String> {
+    let version = parse(version)?;
     Ok(format!("{RELEASE_PAGE}{version}"))
 }
 
-/// Where a lamp update stands, shown by the update windows.
+/// Where a lamp update stands, as the windows show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "step", rename_all = "snake_case")]
@@ -163,62 +168,102 @@ pub enum Flash {
     Done {
         version: String,
     },
-    Failed {
-        error: String,
-    },
 }
 
-/// What the popup and the update windows show about firmware updates.
-#[derive(Debug, Clone, Default, Serialize)]
+/// Why a lamp update stopped, which the windows word.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Failure {
+    NoRestart,
+    OtherVersion { version: String },
+    FlasherMissing,
+    Other { detail: String },
+}
+
+/// What the windows show about firmware updates.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct FirmwareStatus {
-    /// A check is running.
-    pub checking: bool,
+    #[serde(flatten)]
+    pub check: Check,
     /// The signed firmware 3.x, newest first. The update buttons install
     /// the first.
     pub versions: Vec<String>,
-    /// Why the last check failed; cleared by the next success.
-    pub error: Option<String>,
-    /// Last successful check, seconds since 1970-01-01 UTC.
-    pub checked_at: Option<u64>,
-    /// The version the update installs, from its start until the window
-    /// forgets its result.
+    /// The version the update installs, from its start until `dismiss`.
     pub target: Option<String>,
+    /// The version the lamp ran before it, if one was connected.
+    pub from: Option<String>,
+    /// The step the update is at, or stopped at.
     pub flash: Flash,
+    pub failure: Option<Failure>,
+}
+
+impl AsMut<Check> for FirmwareStatus {
+    fn as_mut(&mut self) -> &mut Check {
+        &mut self.check
+    }
+}
+
+impl FirmwareStatus {
+    /// An update is running.
+    fn running(&self) -> bool {
+        self.failure.is_none() && !matches!(self.flash, Flash::Idle | Flash::Done { .. })
+    }
+
+    /// The end of the app would now leave the lamp without a firmware.
+    fn flashing(&self) -> bool {
+        self.running() && matches!(self.flash, Flash::Flashing { .. })
+    }
+
+    /// Changes nothing while an update runs.
+    fn begin(&mut self, version: &Version, from: Option<String>) {
+        if !self.running() {
+            self.target = Some(version.to_string());
+            // After a failure the lamp is often gone, but what it ran is known.
+            self.from = from.or(self.from.take());
+            self.flash = Flash::Downloading;
+            self.failure = None;
+        }
+    }
+
+    fn end(&mut self, version: &Version, result: Result<(), Stop>) {
+        match result {
+            Ok(()) => {
+                self.flash = Flash::Done {
+                    version: version.to_string(),
+                }
+            }
+            Err(Stop::Failed(failure)) => self.failure = Some(failure),
+            Err(Stop::Cancelled) => self.forget(),
+        }
+    }
+
+    fn forget(&mut self) {
+        self.target = None;
+        self.from = None;
+        self.flash = Flash::Idle;
+        self.failure = None;
+    }
 }
 
 #[derive(Default)]
 pub struct FirmwareState {
-    status: Mutex<FirmwareStatus>,
     /// The firmware found by the last check, kept for the install.
     releases: Mutex<Vec<Release>>,
-    /// An update is running.
-    running: AtomicBool,
     /// The user cancelled; honored while the update waits for the
     /// bootloader.
     cancel: AtomicBool,
 }
 
-impl FirmwareState {
-    pub fn status(&self) -> FirmwareStatus {
-        self.status.lock().clone()
-    }
-}
-
-/// Changes the status and tells every window.
-fn change(app: &AppHandle, edit: impl FnOnce(&mut FirmwareStatus)) {
-    let state = app.state::<FirmwareState>();
-    let status = {
-        let mut status = state.status.lock();
-        edit(&mut status);
-        status.clone()
-    };
-    let _ = app.emit(EVENT_STATUS, status);
+fn change(app: &AppHandle, edit: impl FnOnce(&mut FirmwareStatus)) -> bool {
+    app.state::<Published<FirmwareStatus>>().change(edit)
 }
 
 fn show(app: &AppHandle, flash: Flash) {
-    if app.state::<FirmwareState>().status().flash != flash {
-        change(app, |s| s.flash = flash);
+    let step = format!("{flash:?}");
+    if change(app, |s| s.flash = flash) {
+        log::info!("lamp update: {step}");
     }
 }
 
@@ -239,23 +284,23 @@ fn local_release() -> Option<Release> {
 
 /// wchisp next to the app executable, where the installers put it. Debug
 /// builds fall back to the one on the PATH (`cargo install wchisp`).
-fn flasher() -> Result<Wchisp, String> {
+fn flasher() -> Result<Wchisp, Stop> {
     let bundled = std::env::current_exe()
-        .map_err(|e| e.to_string())?
+        .context("find the folder of the app")?
         .with_file_name(wchisp::PROGRAM);
     if bundled.is_file() {
         Ok(Wchisp::new(bundled))
     } else if cfg!(debug_assertions) {
         Ok(Wchisp::new(wchisp::PROGRAM))
     } else {
-        Err("wchisp is missing next to the app: reinstall Disled".into())
+        Err(Stop::Failed(Failure::FlasherMissing))
     }
 }
 
 /// The releases on GitHub, from every page: the API mixes the releases of
 /// every component, so that the oldest firmware 3.x leave the first page
 /// one day.
-async fn github_releases(app: &AppHandle) -> Result<Vec<GitHubRelease>, String> {
+async fn github_releases(app: &AppHandle) -> anyhow::Result<Vec<GitHubRelease>> {
     let mut releases = Vec::new();
     let mut url = RELEASES_URL.to_owned();
     for _ in 0..MAX_PAGES {
@@ -265,9 +310,9 @@ async fn github_releases(app: &AppHandle) -> Result<Vec<GitHubRelease>, String> 
             .get(reqwest::header::LINK)
             .and_then(|link| link.to_str().ok())
             .and_then(next_page);
-        let body = response.bytes().await.map_err(|e| e.to_string())?;
-        let page: Vec<GitHubRelease> = serde_json::from_slice(&body)
-            .map_err(|e| format!("unexpected answer from GitHub: {e}"))?;
+        let body = response.bytes().await?;
+        let page: Vec<GitHubRelease> =
+            serde_json::from_slice(&body).context("unexpected answer from GitHub")?;
         releases.extend(page);
         match next {
             Some(next) => url = next,
@@ -280,132 +325,118 @@ async fn github_releases(app: &AppHandle) -> Result<Vec<GitHubRelease>, String> 
 /// Looks for the firmware on offer on GitHub; the `firmware-status` events
 /// bring the result.
 pub async fn check(app: &AppHandle) {
-    // One at a time, as for the app updates.
-    let mut running = false;
-    change(app, |s| running = std::mem::replace(&mut s.checking, true));
-    if running {
-        return;
-    }
-    let result = match local_release() {
-        Some(release) => Ok(vec![release]),
-        None => github_releases(app).await.map(|releases| offer(&releases)),
-    };
-    let state = app.state::<FirmwareState>();
-    match result {
-        Ok(releases) => {
-            let versions = releases
-                .iter()
-                .map(|release| release.version.to_string())
-                .collect();
-            *state.releases.lock() = releases;
-            change(app, |s| {
-                s.checking = false;
-                s.versions = versions;
-                s.error = None;
-                s.checked_at = Some(now());
-            });
+    run_check(app, look(app), |status: &mut FirmwareStatus, result| {
+        if let Some(versions) = status.check.end(result) {
+            status.versions = versions;
         }
-        Err(error) => change(app, |s| {
-            s.checking = false;
-            s.error = Some(error);
-        }),
-    }
+    })
+    .await;
+}
+
+async fn look(app: &AppHandle) -> anyhow::Result<Vec<String>> {
+    let releases = match local_release() {
+        Some(release) => vec![release],
+        None => offer(&github_releases(app).await?),
+    };
+    let versions = releases
+        .iter()
+        .map(|release| release.version.to_string())
+        .collect();
+    *app.state::<FirmwareState>().releases.lock() = releases;
+    Ok(versions)
 }
 
 /// Downloads the release build, checks it and writes it to a file for
 /// wchisp. A local test build is only opened, so that a wrong path stops the
 /// update before the flash erases the lamp.
-async fn download(app: &AppHandle, release: &Release) -> Result<PathBuf, String> {
+async fn download(app: &AppHandle, release: &Release) -> anyhow::Result<PathBuf> {
     let (hex, signature) = match &release.source {
         Source::Local(path) => {
-            std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            std::fs::File::open(path).with_context(|| path.display().to_string())?;
             return Ok(path.clone());
         }
         Source::GitHub { hex, signature } => (hex, signature),
     };
     let data = get_at_most(app, hex, MAX_HEX).await?;
     let signature = String::from_utf8(get_at_most(app, signature, MAX_SIGNATURE).await?)
-        .map_err(|_| "the firmware signature is unreadable")?;
-    files::verify(&data, &signature, &release.version)?;
-    let folder = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("firmware");
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        .context("the firmware signature is unreadable")?;
+    files::verify(&data, &signature, &release.version).map_err(anyhow::Error::msg)?;
+    let folder = app.path().app_cache_dir()?.join("firmware");
+    std::fs::create_dir_all(&folder)?;
     let file = folder.join(file_name(&release.version));
-    std::fs::write(&file, &data).map_err(|e| e.to_string())?;
+    std::fs::write(&file, &data)?;
     Ok(file)
 }
 
 /// Why an update ended early.
+#[derive(Debug)]
 enum Stop {
     Cancelled,
-    Failed(String),
+    Failed(Failure),
 }
 
-impl From<String> for Stop {
-    fn from(error: String) -> Self {
-        Stop::Failed(error)
+impl From<anyhow::Error> for Stop {
+    fn from(error: anyhow::Error) -> Self {
+        format!("{error:#}").into()
     }
 }
 
-/// Updates the lamp with a version of the list, on its own thread; the
-/// update windows follow the status.
-pub fn install(app: &AppHandle, version: &str) -> Result<(), String> {
+/// The errors of `disled-flash`.
+impl From<String> for Stop {
+    fn from(detail: String) -> Self {
+        Stop::Failed(Failure::Other { detail })
+    }
+}
+
+/// Updates the lamp with a version of the list, on its own thread.
+pub fn install(app: &AppHandle, version: &str) -> anyhow::Result<()> {
     let state = app.state::<FirmwareState>();
-    let wanted =
-        Version::parse(version).map_err(|_| format!("{version} is not a firmware version"))?;
+    let wanted = parse(version)?;
     let release = state
         .releases
         .lock()
         .iter()
         .find(|release| release.version == wanted)
         .cloned()
-        .ok_or_else(|| format!("firmware {wanted} is not on offer: check for updates first"))?;
-    // A second click goes to the update already running, which the window
-    // follows; an error would show it as failed.
-    if state.running.swap(true, Ordering::SeqCst) {
+        .with_context(|| format!("firmware {wanted} is not on offer: check for updates first"))?;
+    // The restart of the app would cut the flash.
+    ensure!(
+        !app.state::<Published<UpdateStatus>>().get().installing(),
+        "an update of the app is being installed"
+    );
+    let info = app.state::<Published<Lamp>>().get().info;
+    let from = info.map(|info| info.firmware_version);
+    // A second click goes to the update already running.
+    if !change(app, |s| s.begin(&wanted, from)) {
         return Ok(());
     }
     state.cancel.store(false, Ordering::SeqCst);
-    change(app, |s| s.target = Some(wanted.to_string()));
+    log::info!("lamp update to {wanted}");
     let owner = app.clone();
     let spawned = thread::Builder::new()
         .name("disled-firmware".into())
         .spawn(move || {
-            let flash = match update(&owner, &release) {
-                Ok(()) => Flash::Done {
-                    version: release.version.to_string(),
-                },
-                Err(Stop::Cancelled) => Flash::Idle,
-                Err(Stop::Failed(error)) => Flash::Failed { error },
-            };
-            // Freed first, because the window offers to try again as soon as
-            // it shows the result.
-            owner
-                .state::<FirmwareState>()
-                .running
-                .store(false, Ordering::SeqCst);
-            let cancelled = flash == Flash::Idle;
-            change(&owner, |s| {
-                s.flash = flash;
-                if cancelled {
-                    s.target = None;
-                }
-            });
+            let result = update(&owner, &release);
+            match &result {
+                Ok(()) => log::info!("lamp update done"),
+                Err(stop) => log::warn!("lamp update: {stop:?}"),
+            }
+            change(&owner, |s| s.end(&release.version, result));
         });
     if let Err(error) = spawned {
-        state.running.store(false, Ordering::SeqCst);
-        change(app, |s| s.target = None);
-        return Err(error.to_string());
+        change(app, FirmwareStatus::forget);
+        return Err(error.into());
     }
     Ok(())
 }
 
 /// An update is running.
 pub fn running(app: &AppHandle) -> bool {
-    app.state::<FirmwareState>().running.load(Ordering::SeqCst)
+    app.state::<Published<FirmwareStatus>>().get().running()
+}
+
+pub fn flashing(app: &AppHandle) -> bool {
+    app.state::<Published<FirmwareStatus>>().get().flashing()
 }
 
 /// Stops an update that waits for the bootloader.
@@ -415,32 +446,16 @@ pub fn cancel(app: &AppHandle) {
         .store(true, Ordering::SeqCst);
 }
 
-/// Takes back the cancel of a closed update window, when a new one opens
-/// and follows the update still running.
-pub fn uncancel(app: &AppHandle) {
-    app.state::<FirmwareState>()
-        .cancel
-        .store(false, Ordering::SeqCst);
-}
-
-/// Forgets the result of the last update, when an update window opens.
-pub fn clear_result(app: &AppHandle) {
-    let state = app.state::<FirmwareState>();
-    let finished = matches!(
-        state.status().flash,
-        Flash::Done { .. } | Flash::Failed { .. }
-    );
-    if finished && !state.running.load(Ordering::SeqCst) {
-        change(app, |s| {
-            s.flash = Flash::Idle;
-            s.target = None;
-        });
-    }
+pub fn dismiss(app: &AppHandle) {
+    change(app, |s| {
+        if !s.running() {
+            s.forget();
+        }
+    });
 }
 
 /// The update itself; returns once the lamp runs the new firmware.
 fn update(app: &AppHandle, release: &Release) -> Result<(), Stop> {
-    show(app, Flash::Downloading);
     let flasher = flasher()?;
     let file = tauri::async_runtime::block_on(download(app, release))?;
 
@@ -448,25 +463,21 @@ fn update(app: &AppHandle, release: &Release) -> Result<(), Stop> {
     flasher.flash(&file, |stage| show(app, Flash::Flashing { stage }))?;
 
     show(app, Flash::WaitingForLamp);
-    let device = app.state::<DeviceHandle>();
+    let lamp = app.state::<Published<Lamp>>();
     let since = Instant::now();
     loop {
-        if let Some(info) = device.info() {
+        if let Some(info) = lamp.get().info {
             let [major, minor, patch] = info.firmware.map(u64::from);
             return if Version::new(major, minor, patch) == release.version {
                 Ok(())
             } else {
-                Err(Stop::Failed(format!(
-                    "after the update the lamp reports firmware {}",
-                    info.firmware_version
-                )))
+                Err(Stop::Failed(Failure::OtherVersion {
+                    version: info.firmware_version,
+                }))
             };
         }
         if since.elapsed() > LAMP_TIMEOUT {
-            return Err(Stop::Failed(
-                "the lamp did not start again: press RESET, or unplug it and plug it back in"
-                    .into(),
-            ));
+            return Err(Stop::Failed(Failure::NoRestart));
         }
         thread::sleep(Duration::from_millis(250));
     }
@@ -484,8 +495,7 @@ fn wait_for_bootloader(app: &AppHandle, flasher: &Wchisp) -> Result<(), Stop> {
     chip.map(|_| ()).ok_or(Stop::Cancelled)
 }
 
-/// What the update windows show of a probe that did not find the lamp's
-/// bootloader.
+/// For a probe that did not find the bootloader of the lamp.
 fn flash_of(probe: &Probe) -> Flash {
     match probe {
         Probe::Nothing => Flash::WaitingForBootloader,
@@ -498,36 +508,24 @@ fn flash_of(probe: &Probe) -> Flash {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
-    fn release(tag: &str, assets: &[&str]) -> GitHubRelease {
-        GitHubRelease {
-            tag_name: tag.into(),
-            draft: false,
-            prerelease: false,
-            assets: assets
-                .iter()
-                .map(|name| GitHubAsset {
-                    name: (*name).into(),
-                    browser_download_url: format!("https://example.com/{tag}/{name}"),
-                })
-                .collect(),
-        }
+    fn release(tag: &str, files: &[&str]) -> GitHubRelease {
+        let url = |name| format!("https://example.com/{tag}/{name}");
+        let assets: Vec<_> = files
+            .iter()
+            .map(|name| json!({ "name": name, "browser_download_url": url(name) }))
+            .collect();
+        let answer =
+            json!({ "tag_name": tag, "draft": false, "prerelease": false, "assets": assets });
+        serde_json::from_value(answer).expect("a release")
     }
 
     fn signed(version: &str) -> GitHubRelease {
         let hex = format!("disled-fw-{version}.hex");
-        release(
-            &format!("fw-v{version}"),
-            &[&hex, &format!("{hex}.sig"), "SHA256SUMS"],
-        )
-    }
-
-    fn versions(offered: &[Release]) -> Vec<String> {
-        offered
-            .iter()
-            .map(|release| release.version.to_string())
-            .collect()
+        release(&format!("fw-v{version}"), &[&hex, &format!("{hex}.sig")])
     }
 
     #[test]
@@ -535,11 +533,9 @@ mod tests {
         let releases = [
             release("app-v3.0.0", &["Disled_3.0.0_x64-setup.exe", "latest.json"]),
             signed("3.0.0"),
-            signed("0.2.2"),
             signed("2.2.1"),
-            signed("3.1.0"),
-            signed("0.9.0"),
-            signed("3.0.1"),
+            signed("3.10.0"),
+            signed("3.9.0"),
             signed("3.2.0-rc.1"),
             GitHubRelease {
                 prerelease: true,
@@ -549,79 +545,70 @@ mod tests {
                 draft: true,
                 ..signed("3.4.0")
             },
+            release("fw-v3.5.0", &["disled-fw-3.5.0.hex", "SHA256SUMS"]),
             // A firmware this app cannot drive.
             signed("4.0.0"),
         ];
         let offered = offer(&releases);
-        assert_eq!(versions(&offered), ["3.1.0", "3.0.1", "3.0.0"]);
+        let versions: Vec<String> = offered.iter().map(|r| r.version.to_string()).collect();
+        assert_eq!(versions, ["3.10.0", "3.9.0", "3.0.0"]);
         assert_eq!(
             offered[0].source,
             Source::GitHub {
-                hex: "https://example.com/fw-v3.1.0/disled-fw-3.1.0.hex".into(),
-                signature: "https://example.com/fw-v3.1.0/disled-fw-3.1.0.hex.sig".into(),
+                hex: "https://example.com/fw-v3.10.0/disled-fw-3.10.0.hex".into(),
+                signature: "https://example.com/fw-v3.10.0/disled-fw-3.10.0.hex.sig".into(),
             }
         );
-        // Before the first firmware 3.x, the update buttons have nothing to
-        // install: a firmware 2.x speaks protocol 2.
-        assert!(offer(&[signed("2.2.1")]).is_empty());
     }
 
     #[test]
-    fn versions_compare_as_numbers() {
-        let releases = [signed("3.9.0"), signed("3.10.0"), signed("3.2.9")];
-        assert_eq!(versions(&offer(&releases)), ["3.10.0", "3.9.0", "3.2.9"]);
-    }
-
-    #[test]
-    fn unsigned_firmware_is_never_offered() {
-        let releases = [release(
-            "fw-v3.0.1",
-            &[
-                "disled-fw-3.0.1.hex",
-                "disled-fw-3.0.1-debug.hex",
-                "SHA256SUMS",
-            ],
-        )];
-        assert!(offer(&releases).is_empty());
-    }
-
-    #[test]
-    fn a_github_answer_reads() {
-        let answer = r#"[{
-            "tag_name": "fw-v3.0.0", "name": "fw-v3.0.0", "draft": false,
-            "prerelease": false, "body": "Protocol 3.0",
-            "assets": [
-                {"name": "disled-fw-3.0.0.hex", "size": 58359,
-                 "browser_download_url": "https://github.com/Oui-Dev/Disled/releases/download/fw-v3.0.0/disled-fw-3.0.0.hex"},
-                {"name": "disled-fw-3.0.0.hex.sig", "size": 412,
-                 "browser_download_url": "https://github.com/Oui-Dev/Disled/releases/download/fw-v3.0.0/disled-fw-3.0.0.hex.sig"}
-            ]
-        }]"#;
-        let releases: Vec<GitHubRelease> = serde_json::from_str(answer).expect("releases");
-        assert_eq!(versions(&offer(&releases)), ["3.0.0"]);
-    }
-
-    #[test]
-    fn the_next_page_comes_from_the_link_header() {
-        let first = r#"<https://api.github.com/repositories/42/releases?per_page=100&page=2>; rel="next", <https://api.github.com/repositories/42/releases?per_page=100&page=3>; rel="last""#;
+    fn the_next_page_stays_on_the_api() {
+        let previous = r#"<https://api.github.com/releases?page=1>; rel="prev""#;
+        let next = r#"<https://api.github.com/releases?page=3>; rel="next""#;
         assert_eq!(
-            next_page(first).as_deref(),
-            Some("https://api.github.com/repositories/42/releases?per_page=100&page=2")
+            next_page(&format!("{previous}, {next}")).as_deref(),
+            Some("https://api.github.com/releases?page=3")
         );
-        let last = r#"<https://api.github.com/repositories/42/releases?per_page=100&page=2>; rel="prev", <https://api.github.com/repositories/42/releases?per_page=100&page=1>; rel="first""#;
-        assert_eq!(next_page(last), None);
-        // Never off the API.
-        assert_eq!(
-            next_page(r#"<https://example.com/releases?page=2>; rel="next""#),
-            None
-        );
+        assert_eq!(next_page(previous), None);
+        let elsewhere = r#"<https://example.com/releases?page=3>; rel="next""#;
+        assert_eq!(next_page(elsewhere), None);
+    }
+
+    #[test]
+    fn one_update_runs_at_a_time_and_only_its_flash_holds_the_app() {
+        let version = Version::new(3, 1, 0);
+        let mut status = FirmwareStatus::default();
+        assert!(!status.running());
+        status.begin(&version, None);
+        let stage = Stage::Erasing;
+        for (flash, flashing) in [
+            (Flash::Downloading, false),
+            (Flash::WaitingForBootloader, false),
+            (Flash::WaitingForLamp, false),
+            (Flash::Flashing { stage }, true),
+        ] {
+            status.flash = flash;
+            assert!(status.running());
+            assert_eq!(status.flashing(), flashing, "{:?}", status.flash);
+            let before = status.clone();
+            status.begin(&Version::new(3, 0, 0), None);
+            assert_eq!(status, before, "a second click");
+        }
+        let failed = Stop::Failed(Failure::NoRestart);
+        for result in [Ok(()), Err(Stop::Cancelled), Err(failed)] {
+            let mut ended = status.clone();
+            ended.end(&version, result);
+            assert!(!ended.running() && !ended.flashing(), "{ended:?}");
+            ended.begin(&version, None);
+            assert!(ended.running(), "another try: {ended:?}");
+        }
     }
 
     #[test]
     fn release_pages_take_only_a_version() {
         assert_eq!(
-            release_page("2.1.0").as_deref(),
-            Ok("https://github.com/Oui-Dev/Disled/releases/tag/fw-v2.1.0")
+            release_page("2.1.0").expect("a page"),
+            "https://github.com/Oui-Dev/Disled/releases/tag/fw-v2.1.0"
         );
         for address in ["2.1.0/../../../evil", "https://example.com", "", "2.1"] {
             assert!(release_page(address).is_err(), "{address}");
