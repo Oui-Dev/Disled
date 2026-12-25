@@ -44,10 +44,11 @@ Equipment:
       interface, "Disled control", and a serial port, "Disled console".
 - [ ] The desktop app (`npm run tauri dev` in `app/`) connects and shows the
       firmware version.
-- [ ] Its Diagnostics window shows a 24-digit serial (the chip UID) and the
-      reset cause "reset pin" after RESET, or "software" right after a
-      flash. Under Health: light sensor **Present**, 0 touch samples lost.
-      The crystal works too: without it, there is no USB.
+- [ ] The page **Maintenance** of its main window shows a 24-digit serial
+      number (the chip UID), and as last restart "RESET button", or "By its
+      firmware" right after a flash. Under **Health**, the light sensor and
+      the touch lid say OK. The crystal works too: without it, there is no
+      USB.
 
 ## 4. LED
 
@@ -124,9 +125,10 @@ change.
 
 ## 6. Touch
 
-Record with the desktop app (telemetry at 50 ms, **Record**, then **Export
-CSV**) or with `watch 20` on the console, which prints every 20 ms window.
-Note the drop below the baseline, in per mille.
+Record with the desktop app (page **Maintenance**, **Live measurements**,
+50 ms, **Record**, **Stop**, then **Export as CSV**) or with `watch 20` on the
+console, which prints every 20 ms window. Note the drop below the baseline, in
+per mille.
 
 Test with the enclosure **closed** and one hand only. Holding the board,
 the enclosure or the USB plug with the other hand ties the body to the
@@ -221,20 +223,20 @@ for instance, at room temperature.
 
 ## 9. Diagnostics and self-test
 
-- [ ] Diagnostics window, Health: no crashes, a stack margin above 1 KB, no
-      I2C errors. The margin stays above 1 KB after an alert too.
-- [ ] Set a touch sensitivity in the app's settings, unplug the lamp and
-      plug it back: the Diagnostics window shows the same correction under
-      Health, sent again at the connection. Check both ends, −50 % and
-      +50 %.
-- [ ] Follow an integration whose plugin does not read the lamp, such as
-      Claude Code (the mode button of the popup): short presses do nothing
+- [ ] Page **Maintenance**, **Health**: every line says OK. In the counters of
+      the **Report**, the stack margin (`stack_free_min`) is above 1024 bytes,
+      after an alert too.
+- [ ] Set a touch sensitivity in the app, unplug the lamp and plug it back:
+      the counters of a new report show the same `touch_sensitivity`, sent
+      again at the connection. Check both ends, −50 % and +50 %.
+- [ ] Follow a plugin that does not read the lamp, such as Claude Code
+      (**Plugin** in the popup): short presses do nothing
       for minutes on end, as the app repeats the power-only mode every 3 s.
       End the app's process without quitting: after about 10 s, a short
       press changes the color again.
-- [ ] Self-test tab, **Run the self-test**: check the four colors by eye and
-      touch the lid while it glows blue. Every check passes, and the lamp is
-      back in its previous state.
+- [ ] **Lamp test**, on the page **Maintenance**: check the four colors by eye
+      and touch the lid while it glows blue. Every check passes, and the lamp
+      is back in its previous state.
 
 ## 10. Release firmware
 
