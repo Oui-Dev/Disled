@@ -10,6 +10,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # TypeScript types of the serialized types, written by ts-rs for the desktop
 # app.

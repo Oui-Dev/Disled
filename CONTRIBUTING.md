@@ -26,7 +26,7 @@ the part you work on:
 | Hardware | EasyEDA Pro (PCB), a 3D editor for the 3MF parts | [hardware/README.md](hardware/README.md) |
 
 npm accepts only the Node.js and npm versions that `engines` lists in
-`app/package.json`, and the CI installs the newest npm that it allows.
+`app/package.json`.
 `rust-toolchain.toml` pins Rust: `rustup toolchain install`, run in the
 repository, installs that version with clippy and rustfmt.
 
@@ -96,13 +96,15 @@ cd ..
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 rm -r app/src/bindings               # the tests write the TypeScript types again
-cargo test --workspace               # protocol codec, messages of both languages, TypeScript types
-git status --porcelain -- app/src/bindings
+cargo test --workspace               # protocol codec, rules of the app, TypeScript types
+git status --porcelain -- app/src/bindings docs/plugins/plugin-3.schema.json
 ```
 
-If the last command lists files, a Rust type that the front end receives
-has changed: commit the new `app/src/bindings` (`npm run bindings` writes
-them too).
+If the last command lists files, a Rust type that the front end receives, or
+the manifest of the plugins, has changed: commit them (`npm run bindings`
+writes them too).
+
+The pull request checks also build the installers of the three systems.
 
 Some changes can only be checked on a board: the lamp behavior
 ([test scenarios](docs/behavior.md#test-scenarios)), the touch, the light
@@ -139,17 +141,22 @@ Dependabot opens update pull requests every week
 ([`.github/dependabot.yml`](.github/dependabot.yml)). The maintainers hold
 some versions back on purpose, and close their pull requests by hand.
 
-The release workflow builds wchisp, the flasher bundled with the app, at
-the version in `app/src-tauri/third-party/wchisp/VERSION`, the only place
-that names it. wchisp has no machine interface, so the app and the
-production tool read its log lines (`crates/disled-flash/src/wchisp.rs`).
-Before a new version, check those lines against it.
+The installers ship wchisp, the flasher of the lamp updates, at the version
+of `app/src-tauri/third-party/wchisp/VERSION`. wchisp has no machine
+interface, so the app and the production tool read its log lines
+(`crates/disled-flash/src/wchisp.rs`): check them against a new version
+before changing that file.
+
+PlatformIO takes the compiler of the firmware from the head of a branch.
+The firmware checks stop when it is not the commit named in
+`.github/workflows/firmware.yml` (`COMPILER`): look at what changed in the
+new one, then name it there.
 
 ## Releases
 
 The maintainers release the firmware and the app with release-please, and
 the hardware by hand ([docs/releasing.md](docs/releasing.md)). The update
-key that signs the app and the firmware lives in the repository secrets.
+key that signs the app and the firmware lives in the repository settings.
 Never commit a key.
 
 ## License
