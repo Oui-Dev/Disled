@@ -236,6 +236,9 @@ struct Control {
     state: Option<State>,
     /// None until the first STATE of a connection.
     own: Option<Own>,
+    /// The color that the app had given a lamp that left, and that of the
+    /// user under it: a lamp on a powered hub comes back in the first one.
+    lent: Option<(u8, u8)>,
     preview: Option<Xy>,
     calls: CallSettings,
     /// This system can tell a call from the microphone.
@@ -336,6 +339,9 @@ impl Control {
     }
 
     fn forget_lamp(&mut self) {
+        if let (Some(own), Some(state)) = (self.own, &self.state) {
+            self.lent = (own.slot != state.color).then_some((state.color, own.slot));
+        }
         self.connected = false;
         self.state = None;
         self.own = None;
@@ -453,6 +459,9 @@ impl Control {
                 if let Some(own) = self.own.as_mut().filter(|own| own.slot == slot) {
                     own.slot = first;
                 }
+                if let Some((_, own)) = self.lent.as_mut().filter(|(_, own)| *own == slot) {
+                    *own = first;
+                }
                 let left = LampColor::Slot(slot);
                 if self
                     .integration_shown
@@ -541,14 +550,18 @@ impl Control {
             if chosen && !held {
                 own.slot = state.color;
             }
-        } else if chosen {
-            self.own = Some(Own {
-                on: state.on,
-                slot: state.color,
-            });
+        } else {
+            let lent = self.lent.take().filter(|(shown, _)| *shown == state.color);
+            let slot = lent.map(|(_, own)| own);
+            let Some(slot) = slot.or(chosen.then_some(state.color)) else {
+                return;
+            };
+            self.own = Some(Own { on: state.on, slot });
             // A call heard before the lamp told its state.
             if self.in_call {
                 self.start_call(effects);
+            } else if slot != state.color {
+                self.refresh(effects);
             }
         }
     }
@@ -945,6 +958,32 @@ mod tests {
                 Effect::Heartbeat(true)
             ]
         );
+    }
+
+    #[test]
+    fn a_lamp_that_kept_its_power_gets_the_color_of_the_user_back() {
+        // It left in red: the color of the call, or of the integration.
+        for (back_in, given_back) in [(SLOT_RED, SLOT_GREEN), (SLOT_ORANGE, SLOT_ORANGE)] {
+            let (mut control, now) = control();
+            control.step(now, heard(&control, true));
+            control.step(now, state(true, SLOT_RED, 2, Host));
+            control.step(now, Input::Disconnected);
+            control.step(now, Input::Connected);
+            let back = control.step(now, state(true, back_in, 3, ChangeSource::Usb));
+            let given = (back_in != given_back).then(|| color(given_back));
+            assert_eq!(back, Vec::from_iter(given));
+
+            let (mut control, now) = following();
+            control.step(now, state(true, SLOT_RED, 2, Host));
+            control.step(now, Input::Disconnected);
+            control.step(now, Input::Connected);
+            control.step(now, state(true, back_in, 3, ChangeSource::Usb));
+            let manual = control.step(now, Input::Follow(None));
+            assert!(
+                manual.contains(&touch(TouchMode::Normal, Some(given_back))),
+                "{manual:?}"
+            );
+        }
     }
 
     #[test]
