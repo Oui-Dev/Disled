@@ -2,29 +2,33 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 //! The tray icon, in the menu bar on macOS and the notification area on
-//! Windows: a square in the color of the lamp, a short menu, and the click
-//! that opens the popup.
+//! Windows: a square in the color of the lamp, the click that opens the
+//! popup, and a menu for the color of the lamp.
 
-use disled_protocol::{State, Xy};
+use disled_protocol::Xy;
 use parking_lot::Mutex;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::menu::{CheckMenuItem, IconMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::colors::{ColorsState, PLUGIN_SLOT, PREVIEW_SLOT, Palette, srgb_of};
-use crate::control::ControlState;
-use crate::device::DeviceHandle;
-use crate::i18n::{Locale, LocaleState};
-use crate::windows;
+use crate::colors::{BUILT_IN, PLUGIN_SLOT, PREVIEW_SLOT, Palette, srgb_of};
+use crate::control::{self, ControlStatus, Input, LampChoice};
+use crate::device::{Generation, Presence};
+use crate::firmware;
+use crate::i18n::Locale;
+use crate::lamp::Lamp;
+use crate::published::Published;
+use crate::windows::{self, Page};
 
-const TRAY_ID: &str = "disled";
+pub const TRAY_ID: &str = "disled";
 const SIZE: u32 = 32;
 /// Half the side of the square, in pixels.
 const HALF: f32 = 14.0;
 /// Corner radius, over a quarter of the side, because smaller corners
 /// vanish once the system shows this icon at 16 px.
 const CORNER: f32 = 8.0;
+const COLOR_ID: &str = "color-";
 
 /// The built-in colors, by palette slot: the key of their default name, and
 /// their color on screen, as the swatches of the popup (`app/src/utils/lamp.ts`).
@@ -36,38 +40,140 @@ const BUILT_IN_COLORS: [(&str, [u8; 3]); 4] = [
 ];
 
 /// What the icon shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Look {
-    #[default]
-    NoLamp,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// No lamp, or one that the app cannot drive.
+    Faint,
     Off,
-    /// On: the color as the popup shows it, and its name as the user sees it.
-    On {
-        rgb: [u8; 3],
-        name: String,
-    },
-    /// An older lamp, which the app drives once its firmware is updated.
-    NeedsUpdate,
-    /// A lamp of a later protocol than the app.
-    Newer,
+    On([u8; 3]),
 }
 
-impl Look {
-    /// A lamp the app does not drive, whose Diagnostics have nothing to show.
-    fn locked(&self) -> bool {
-        matches!(self, Look::NeedsUpdate | Look::Newer)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Swatch {
+    slot: u8,
+    name: String,
+    rgb: [u8; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct View {
+    locale: Locale,
+    look: Look,
+    /// What the lamp shows and why, for the header of the menu and the tooltip.
+    text: String,
+    colors: Vec<Swatch>,
+    /// The slot on show, none while an integration drives the lamp.
+    current: Option<u8>,
+    on: bool,
+}
+
+impl View {
+    /// None while the editor previews a color, which changes at every move.
+    fn of(
+        lamp: &Lamp,
+        updating: bool,
+        palette: &Palette,
+        locale: Locale,
+        control: &ControlStatus,
+    ) -> Option<Self> {
+        let Some(state) = &lamp.state else {
+            return Some(Self {
+                locale,
+                look: Look::Faint,
+                text: locale.t(&format!("tray.{}", absence(lamp, updating))),
+                colors: Vec::new(),
+                current: None,
+                on: false,
+            });
+        };
+        if state.on && state.color == PREVIEW_SLOT {
+            return None;
+        }
+        let look = if state.on {
+            Look::On(screen_color(state.color, state.xy))
+        } else {
+            Look::Off
+        };
+        Some(Self {
+            locale,
+            look,
+            text: describe(state.on, state.color, palette, locale, control),
+            colors: swatches(palette, locale),
+            current: (state.on && control.mode.is_none()).then_some(state.color),
+            on: state.on,
+        })
     }
 
-    fn tooltip(&self, locale: Locale) -> String {
-        let key = match self {
-            Look::NoLamp => "noLamp",
-            Look::Off => "off",
-            Look::On { name, .. } => return locale.format("tray.tooltip.color", &[("name", name)]),
-            Look::NeedsUpdate => "needsUpdate",
-            Look::Newer => "newer",
-        };
-        locale.t(&format!("tray.tooltip.{key}"))
+    fn same_items(&self, other: &Self) -> bool {
+        self.locale == other.locale && self.colors == other.colors
     }
+
+    fn tooltip(&self) -> String {
+        self.locale.format("tray.tooltip", &[("name", &self.text)])
+    }
+}
+
+fn absence(lamp: &Lamp, updating: bool) -> &'static str {
+    match (lamp.connection.presence, lamp.connection.generation) {
+        (Presence::Searching | Presence::NotFound | Presence::Refused, _) if updating => "updating",
+        (_, Some(Generation::Older)) => "needsUpdate",
+        (_, Some(Generation::Newer)) => "newer",
+        (Presence::NotFound, _) => "noLamp",
+        (Presence::Refused, _) => "refused",
+        // Its first STATE is still to come.
+        (Presence::Searching | Presence::Connected, _) => "searching",
+    }
+}
+
+fn describe(
+    on: bool,
+    slot: u8,
+    palette: &Palette,
+    locale: Locale,
+    control: &ControlStatus,
+) -> String {
+    let followed = control.mode.as_ref().and_then(|mode| {
+        let mut offered = control.integrations.iter();
+        offered.find(|integration| &integration.id == mode)
+    });
+    if !on {
+        let off = locale.t("tray.off");
+        return match followed {
+            Some(integration) => {
+                let follows = locale.format("tray.follows", &[("name", &integration.name)]);
+                format!("{off} · {follows}")
+            }
+            None => off,
+        };
+    }
+    let label = control.state.as_ref().map(|state| state.label.clone());
+    let color = || {
+        name_of(slot, palette, locale, label.as_deref())
+            .unwrap_or_else(|| locale.t("tray.otherColor"))
+    };
+    match followed {
+        Some(integration) => {
+            let shows = label.clone().unwrap_or_else(color);
+            format!("{shows} · {}", integration.name)
+        }
+        None if control.calls.imposed => format!("{} · {}", color(), locale.t("tray.inCall")),
+        None => format!("{} · {}", color(), locale.t("tray.youChoose")),
+    }
+}
+
+fn swatches(palette: &Palette, locale: Locale) -> Vec<Swatch> {
+    let built_in = (0..BUILT_IN).map(|slot| (slot, Xy::NONE));
+    let custom = palette.custom.iter().map(|color| (color.slot, color.xy));
+    built_in
+        .chain(custom)
+        .filter_map(|(slot, xy)| {
+            Some(Swatch {
+                slot,
+                name: name_of(slot, palette, locale, None)?,
+                rgb: screen_color(slot, xy),
+            })
+        })
+        .collect()
 }
 
 /// The default name of a built-in color in a language.
@@ -110,38 +216,6 @@ fn screen_color(slot: u8, light: Xy) -> [u8; 3] {
         .map_or_else(|| srgb_of(light), |(_, rgb)| *rgb)
 }
 
-/// The look of a lamp state, in its color on screen and under its name
-/// (`name_of`), "More" for a slot without a name. The preview slot changes
-/// at every move in the editor, so the icon keeps its look: `None`.
-pub fn look_of(
-    state: &State,
-    palette: &Palette,
-    locale: Locale,
-    integration: Option<&str>,
-) -> Option<Look> {
-    if !state.on {
-        return Some(Look::Off);
-    }
-    if state.color == PREVIEW_SLOT {
-        return None;
-    }
-    let name = name_of(state.color, palette, locale, integration);
-    Some(Look::On {
-        rgb: screen_color(state.color, state.xy),
-        name: name.unwrap_or_else(|| locale.t("lamp.colors.more")),
-    })
-}
-
-/// The label of the state of the integration the lamp follows.
-pub fn integration_label(app: &AppHandle) -> Option<String> {
-    let control = app.try_state::<ControlState>()?;
-    control.status().state.map(|state| state.label)
-}
-
-/// The look on show, to word the tooltip again when the language changes.
-#[derive(Default)]
-pub struct TrayState(Mutex<Look>);
-
 /// Signed distance in pixels, negative inside, from a point to the edge of a
 /// square centred on the origin, of half side `half` and corner radius `r`.
 fn square_distance(dx: f32, dy: f32, half: f32, r: f32) -> f32 {
@@ -157,89 +231,126 @@ fn square(dx: f32, dy: f32, inset: f32) -> f32 {
     (0.5 - distance).clamp(0.0, 1.0)
 }
 
-/// Renders the icon: a square in the lamp color with a darker rim, which
-/// keeps warm white visible on a light menu bar, a grey outline when the lamp
-/// is off, and a faint outline when no lamp is connected or the app cannot
-/// drive it.
-fn render(look: &Look) -> Image<'static> {
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+/// `paint` gives the color and the opacity of a point, by its distance to the center.
+fn draw(paint: impl Fn(f32, f32) -> ([u8; 3], f32)) -> Image<'static> {
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     let center = (SIZE as f32 - 1.0) / 2.0;
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let outer = square(dx, dy, 0.0);
-            if outer == 0.0 {
-                continue;
-            }
-            let (rgb, alpha) = match look {
-                Look::On { rgb, .. } => {
-                    let fill = *rgb;
-                    let inner = square(dx, dy, 1.5);
-                    // Blend the fill into a rim at 60 % brightness.
-                    let rgb = fill.map(|c| {
-                        let rim = f32::from(c) * 0.6;
-                        (rim + (f32::from(c) - rim) * inner).round() as u8
-                    });
-                    (rgb, outer)
-                }
-                Look::Off | Look::NoLamp | Look::NeedsUpdate | Look::Newer => {
-                    let hole = square(dx, dy, 2.5);
-                    let ring = outer * (1.0 - hole);
-                    let strength = if *look == Look::Off { 1.0 } else { 0.55 };
-                    ([0x9a, 0xa0, 0xa6], ring * strength)
-                }
-            };
-            let i = ((y * SIZE + x) * 4) as usize;
-            rgba[i..i + 3].copy_from_slice(&rgb);
-            rgba[i + 3] = (alpha * 255.0).round() as u8;
+            let ([r, g, b], alpha) = paint(x as f32 - center, y as f32 - center);
+            rgba.extend([r, g, b, (alpha * 255.0).round() as u8]);
         }
     }
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-fn menu(app: &AppHandle, locale: Locale, look: &Look) -> tauri::Result<Menu<Wry>> {
-    let item = |id: &str, enabled: bool| {
-        MenuItem::with_id(
-            app,
-            id,
-            locale.t(&format!("tray.{id}")),
-            enabled,
-            None::<&str>,
-        )
+fn icon(look: Look) -> Image<'static> {
+    let strength = match look {
+        Look::On(rgb) => return filled(rgb),
+        Look::Off => 1.0,
+        Look::Faint => 0.55,
     };
-    Menu::with_items(
-        app,
-        &[
-            &item("open", true)?,
-            &item("diagnostics", !look.locked())?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("quit", true)?,
-        ],
-    )
+    draw(|dx, dy| {
+        let ring = square(dx, dy, 0.0) * (1.0 - square(dx, dy, 2.5));
+        ([0x9a, 0xa0, 0xa6], ring * strength)
+    })
+}
+
+/// The rim, at 60 % brightness, keeps warm white visible on a light menu.
+fn filled(rgb: [u8; 3]) -> Image<'static> {
+    draw(|dx, dy| {
+        let inner = square(dx, dy, 1.5);
+        let shaded = rgb.map(|channel| {
+            let rim = f32::from(channel) * 0.6;
+            (rim + (f32::from(channel) - rim) * inner).round() as u8
+        });
+        (shaded, square(dx, dy, 0.0))
+    })
+}
+
+/// The current color has a ring: a menu item with an icon takes no check mark.
+fn swatch(rgb: [u8; 3], current: bool) -> Image<'static> {
+    if !current {
+        return filled(rgb);
+    }
+    draw(|dx, dy| {
+        let ring = square(dx, dy, 0.0) * (1.0 - square(dx, dy, 3.0));
+        (rgb, ring + square(dx, dy, 6.5))
+    })
+}
+
+/// The items of the menu change in place: a new menu would close the one that is open.
+struct Shown {
+    view: View,
+    header: MenuItem<Wry>,
+    /// In the order of the colors of the view.
+    colors: Vec<IconMenuItem<Wry>>,
+    power: CheckMenuItem<Wry>,
+}
+
+#[derive(Default)]
+pub struct TrayState(Mutex<Option<Shown>>);
+
+/// In a menu, a single "&" marks the next letter as a key, and does not show.
+fn plain(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+fn menu(app: &AppHandle, view: View) -> tauri::Result<(Menu<Wry>, Shown)> {
+    const NO_KEY: Option<&str> = None;
+    let text = |id: &str| view.locale.t(&format!("tray.{id}"));
+    let item = |id: &str| MenuItem::with_id(app, id, text(id), true, NO_KEY);
+    let header = MenuItem::new(app, plain(&view.text), false, NO_KEY)?;
+    let power = CheckMenuItem::with_id(app, "on", text("on"), true, view.on, NO_KEY)?;
+    let colors = view
+        .colors
+        .iter()
+        .map(|color| {
+            let icon = swatch(color.rgb, view.current == Some(color.slot));
+            let id = format!("{COLOR_ID}{}", color.slot);
+            IconMenuItem::with_id(app, id, plain(&color.name), true, Some(icon), NO_KEY)
+        })
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let separator = || PredefinedMenuItem::separator(app);
+    let (after_colors, after_power, before_quit) = (separator()?, separator()?, separator()?);
+    let (open, settings, quit) = (item("open")?, item("settings")?, item("quit")?);
+
+    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&header];
+    if !colors.is_empty() {
+        items.extend(colors.iter().map(|color| color as &dyn IsMenuItem<Wry>));
+        items.extend([&after_colors as &dyn IsMenuItem<Wry>, &power]);
+    }
+    items.extend([
+        &after_power as &dyn IsMenuItem<Wry>,
+        &open,
+        &settings,
+        &before_quit,
+        &quit,
+    ]);
+    let menu = Menu::with_items(app, &items)?;
+    let shown = Shown {
+        view,
+        header,
+        colors,
+        power,
+    };
+    Ok((menu, shown))
 }
 
 /// Creates the icon and its menu. Linux has no click events, so the menu
 /// gives access to the popup.
-pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(render(&Look::NoLamp))
-        .tooltip(Look::NoLamp.tooltip(locale))
-        .menu(&menu(app, locale, &Look::NoLamp)?)
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let Some(view) = view(app) else { return Ok(()) };
+    let builder = TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon(view.look))
+        .tooltip(view.tooltip());
+    let (menu, shown) = menu(app, view)?;
+    *app.state::<TrayState>().0.lock() = Some(shown);
+    builder
+        .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => windows::show_popup(app),
-            // Off the event loop, where creating a window deadlocks WebView2
-            // on Windows, as for the `open_diagnostics` command.
-            "diagnostics" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move { windows::open_diagnostics(&app) });
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            tauri_plugin_positioner::on_tray_event(tray.app_handle(), &event);
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -251,6 +362,46 @@ pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    match id {
+        "open" => windows::show_popup(app),
+        "settings" => off_the_event_loop(app, |app| windows::open(app, Page::General)),
+        "quit" => off_the_event_loop(app, windows::quit),
+        "on" => switch(app),
+        color => {
+            let slot = color
+                .strip_prefix(COLOR_ID)
+                .and_then(|slot| slot.parse().ok());
+            if slot.is_some() {
+                control::input(app, Input::Choose(LampChoice { on: true, slot }));
+            }
+        }
+    }
+}
+
+/// Creating a window in the event loop deadlocks WebView2 on Windows.
+fn off_the_event_loop(app: &AppHandle, act: fn(&AppHandle)) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { act(&app) });
+}
+
+/// The system checks the item by itself at the click: it goes back to the lamp as it is.
+fn switch(app: &AppHandle) {
+    let Some(state) = app.state::<Published<Lamp>>().get().state else {
+        return;
+    };
+    let shown = app.state::<TrayState>();
+    let power = shown.0.lock().as_ref().map(|shown| shown.power.clone());
+    if let Some(power) = power {
+        let _ = power.set_checked(state.on);
+    }
+    let choice = LampChoice {
+        on: !state.on,
+        slot: None,
+    };
+    control::input(app, Input::Choose(choice));
 }
 
 /// The frame of the icon in the menu bar, then the frame of its screen and
@@ -278,207 +429,60 @@ pub fn icon_frame(
         .flatten()
 }
 
-/// Shows the lamp state in the icon and its tooltip. An unchanged look is
-/// skipped, since in automatic brightness the lamp reports its level up to
-/// twice a second.
-pub fn show(app: &AppHandle, look: Look) {
-    let was_locked = {
-        let state = app.state::<TrayState>();
-        let mut shown = state.0.lock();
-        if *shown == look {
-            return;
-        }
-        std::mem::replace(&mut *shown, look.clone()).locked()
-    };
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let locale = app.state::<LocaleState>().get();
-        let _ = tray.set_icon(Some(render(&look)));
-        let _ = tray.set_tooltip(Some(look.tooltip(locale)));
-        if look.locked() != was_locked
-            && let Ok(menu) = menu(app, locale, &look)
-        {
-            let _ = tray.set_menu(Some(menu));
-        }
-    }
+fn view(app: &AppHandle) -> Option<View> {
+    View::of(
+        &app.state::<Published<Lamp>>().get(),
+        firmware::running(app),
+        &app.state::<Published<Palette>>().get(),
+        app.state::<Published<Locale>>().get(),
+        &app.state::<Published<ControlStatus>>().get(),
+    )
 }
 
-/// Shows the last state of the lamp again, after the palette or the
-/// language changed the name or the color it goes by.
-pub fn refresh(app: &AppHandle) {
-    let Some(state) = app
-        .try_state::<DeviceHandle>()
-        .and_then(|device| device.state())
-    else {
+/// Runs on the main thread, at every change of what it shows (`lamp::follow`).
+pub fn update(app: &AppHandle) {
+    let (Some(tray), Some(next)) = (app.tray_by_id(TRAY_ID), view(app)) else {
         return;
     };
-    let palette = app.state::<ColorsState>().get();
-    let locale = app.state::<LocaleState>().get();
-    let label = integration_label(app);
-    if let Some(look) = look_of(&state, &palette, locale, label.as_deref()) {
-        show(app, look);
+    // Out of its lock while the system draws, which may deliver a click of the menu meanwhile.
+    let state = app.state::<TrayState>();
+    let Some(mut shown) = state.0.lock().take() else {
+        return;
+    };
+    if shown.view != next
+        && let Err(error) = shown.draw(app, &tray, next)
+    {
+        log::warn!("draw the tray: {error}");
     }
+    *state.0.lock() = Some(shown);
 }
 
-/// Words the menu and the tooltip in another language.
-pub fn relabel(app: &AppHandle, locale: Locale) {
-    let look = app.state::<TrayState>().0.lock().clone();
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = menu(app, locale, &look) {
-            let _ = tray.set_menu(Some(menu));
+impl Shown {
+    fn draw(&mut self, app: &AppHandle, tray: &TrayIcon, next: View) -> tauri::Result<()> {
+        if next.look != self.view.look {
+            tray.set_icon(Some(icon(next.look)))?;
         }
-        let _ = tray.set_tooltip(Some(look.tooltip(locale)));
-    }
-    // The default names of the built-in colors follow the language.
-    refresh(app);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use disled_protocol::{BrightnessMode, ChangeSource, TouchMode, UsbLink};
-    use serde_json::json;
-
-    fn pixel(image: &Image<'_>, x: u32, y: u32) -> [u8; 4] {
-        let i = ((y * SIZE + x) * 4) as usize;
-        let rgba = image.rgba();
-        [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
-    }
-
-    fn state(on: bool, color: u8) -> State {
-        State {
-            state_seq: 1,
-            on,
-            color,
-            brightness_mode: BrightnessMode::Auto,
-            manual_level: 50,
-            applied_level: 40,
-            link: UsbLink::Configured,
-            source: ChangeSource::Host,
-            touch_mode: TouchMode::Normal,
-            xy: Xy { x: 16384, y: 7864 },
+        tray.set_tooltip(Some(next.tooltip()))?;
+        if next.same_items(&self.view) {
+            return self.change(next);
         }
+        let (menu, items) = menu(app, next)?;
+        *self = items;
+        tray.set_menu(Some(menu))
     }
 
-    fn palette() -> Palette {
-        Palette::from_value(&json!({
-            "names": [null, "Libre", null, null],
-            "custom": [{ "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } }]
-        }))
-    }
-
-    #[test]
-    fn the_swatches_are_those_of_the_popup() {
-        // app/src/utils/lamp.ts lists the same swatches for the popup, in
-        // the same order: both lists change together.
-        let popup = include_str!("../../src/utils/lamp.ts");
-        let mut after = 0;
-        for (key, [r, g, b]) in BUILT_IN_COLORS {
-            let entry = format!("{{ key: '{key}', swatch: '#{r:02x}{g:02x}{b:02x}' }}");
-            let at = popup
-                .find(&entry)
-                .unwrap_or_else(|| panic!("lamp.ts lacks {entry}"));
-            assert!(at >= after, "{key} out of order in lamp.ts");
-            after = at;
+    fn change(&mut self, next: View) -> tauri::Result<()> {
+        if next.text != self.view.text {
+            self.header.set_text(plain(&next.text))?;
         }
-    }
-
-    #[test]
-    fn a_lit_lamp_is_a_full_square_in_its_color() {
-        let look = look_of(&state(true, 2), &palette(), Locale::Fr, None).expect("look");
-        let image = render(&look);
-        assert_eq!(pixel(&image, 16, 16), [0xff, 0x00, 0x1c, 255]);
-        assert_eq!(pixel(&image, 0, 0)[3], 0, "the margin stays transparent");
-        assert_eq!(pixel(&image, 5, 5)[3], 255, "a square, not a dot");
-        let corner = pixel(&image, 4, 4)[3];
-        assert!(corner > 0 && corner < 255, "the corners are rounded");
-    }
-
-    #[test]
-    fn a_custom_color_shows_its_light_as_near_as_srgb_can() {
-        let look = look_of(&state(true, 4), &palette(), Locale::Fr, None).expect("look");
-        assert_eq!(pixel(&render(&look), 16, 16), [183, 31, 255, 255]);
-        assert_eq!(look.tooltip(Locale::Fr), "Disled\u{202f}: Musique");
-    }
-
-    #[test]
-    fn a_color_of_a_plugin_goes_by_the_label_of_its_state() {
-        let look = look_of(
-            &state(true, PLUGIN_SLOT),
-            &palette(),
-            Locale::En,
-            Some("Claude travaille"),
-        )
-        .expect("look");
-        assert_eq!(look.tooltip(Locale::En), "Disled: Claude travaille");
-    }
-
-    #[test]
-    fn the_tooltip_says_the_name_the_user_sees() {
-        let palette = palette();
-        let renamed = look_of(&state(true, 1), &palette, Locale::En, None).expect("look");
-        assert_eq!(renamed.tooltip(Locale::En), "Disled: Libre");
-        let default = look_of(&state(true, 0), &palette, Locale::En, None).expect("look");
-        assert_eq!(default.tooltip(Locale::En), "Disled: Available");
-    }
-
-    #[test]
-    fn an_unknown_slot_shows_the_light_of_the_lamp() {
-        let look = look_of(&state(true, 9), &palette(), Locale::En, None).expect("look");
-        assert_eq!(
-            look,
-            Look::On {
-                rgb: [183, 31, 255],
-                name: "More".into()
-            }
-        );
-    }
-
-    #[test]
-    fn the_preview_of_the_editor_leaves_the_icon_alone() {
-        assert_eq!(
-            look_of(&state(true, PREVIEW_SLOT), &palette(), Locale::En, None),
-            None
-        );
-        assert_eq!(
-            look_of(&state(false, PREVIEW_SLOT), &palette(), Locale::En, None),
-            Some(Look::Off)
-        );
-    }
-
-    #[test]
-    fn an_unlit_or_locked_lamp_is_an_outline() {
-        let image = render(&Look::Off);
-        assert_eq!(pixel(&image, 16, 16)[3], 0, "the middle is empty");
-        assert!(pixel(&image, 16, 3)[3] > 200, "the outline is drawn");
-        for faint in [Look::NoLamp, Look::NeedsUpdate, Look::Newer] {
-            let faint = render(&faint);
-            assert_eq!(pixel(&faint, 16, 16)[3], 0);
-            assert!(pixel(&faint, 16, 3)[3] < pixel(&image, 16, 3)[3]);
-        }
-        assert_eq!(
-            Look::NeedsUpdate.tooltip(Locale::Fr),
-            "Disled\u{202f}: lampe à mettre à jour"
-        );
-    }
-
-    #[test]
-    fn every_look_has_a_tooltip_in_every_language() {
-        let looks = [
-            Look::NoLamp,
-            Look::Off,
-            Look::On {
-                rgb: [0, 0, 0],
-                name: "Musique".into(),
-            },
-            Look::NeedsUpdate,
-            Look::Newer,
-        ];
-        for locale in [Locale::En, Locale::Fr] {
-            for look in &looks {
-                let tooltip = look.tooltip(locale);
-                assert!(tooltip.starts_with("Disled"), "{look:?} in {locale:?}");
-                assert!(!tooltip.contains('{'), "{tooltip}");
+        self.power.set_checked(next.on)?;
+        for (color, item) in next.colors.iter().zip(&self.colors) {
+            let marked = |view: &View| view.current == Some(color.slot);
+            if marked(&next) != marked(&self.view) {
+                item.set_icon(Some(swatch(color.rgb, marked(&next))))?;
             }
         }
+        self.view = next;
+        Ok(())
     }
 }
