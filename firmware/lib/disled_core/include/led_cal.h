@@ -73,9 +73,4 @@ rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy);
  * first light of the table, no pulse at all. */
 uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full);
 
-/* A bound, in sub-ticks, on what a duty from led_cal_duty can exceed light *
- * full / LED_LIGHT_FULL: what the current cap must allow for above the
- * light. */
-uint16_t led_cal_excess(const led_light_cal_t *cal, uint16_t full);
-
 #endif /* DISLED_LED_CAL_H */

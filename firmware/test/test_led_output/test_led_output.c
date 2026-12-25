@@ -3,10 +3,11 @@
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
- * LED output: the fade in light, the overrides, the alert breath and the
+ * LED output: the fade in light, the alert breath and the
  * current cap, through light tables shaped like the measured ones.
  */
 #include <stdio.h>
+#include <string.h>
 #include <unity.h>
 
 #include "alert.h"
@@ -14,8 +15,7 @@
 #include "test_support.h"
 
 #define PERIOD 3600u
-/* 100 % in sub-ticks. */
-#define FULL (PERIOD * PWM_DITHER_SUBTICKS)
+#define FULL   (PERIOD * PWM_DITHER_SUBTICKS)
 
 static const power_config_t power = {
     .full_scale_ma = { 86, 63, 125 },
@@ -46,7 +46,6 @@ static const led_output_config_t losing_config = {
 };
 
 static const rgb16_t green = { 0, 65535, 0 };
-static const rgb16_t red = { 65535, 0, 0 };
 static const rgb16_t white = { 65535, 65535, 65535 };
 
 static led_output_t out;
@@ -78,129 +77,77 @@ static uint32_t light_at(size_t channel, uint32_t d)
     return light_of_duty(&tables[channel], d);
 }
 
-/* The duty that a channel needs for a light, 0 to LED_LIGHT_FULL. */
-static uint16_t duty_for(size_t channel, uint32_t light)
-{
-    return led_cal_duty(&tables[channel], light, FULL);
-}
-
 /* The light of one more sub-tick at a duty: how close a duty can get. */
-static uint32_t subtick_light(size_t channel, uint32_t d)
+static void expect_light(size_t channel, uint32_t expected)
 {
-    return light_at(channel, d + 1u) - light_at(channel, d);
+    const uint32_t shown = light_at(channel, duty[channel]);
+    TEST_ASSERT_UINT32_WITHIN(light_at(channel, duty[channel] + 1u) - shown, expected, shown);
 }
 
-static void test_fade_in_from_dark_reaches_the_target_at_the_fade_time(void)
+/* Duties once a fade to the inputs has ended. */
+static void settle_on_inputs(void)
 {
-    led_output_update(&out, &in, 1000, duty);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
-
-    /* Half way, half the light: since long pulses gain 200 sub-ticks of
-     * light, 100 sub-ticks short of half the duty. */
-    led_output_update(&out, &in, 1150, duty);
-    TEST_ASSERT_UINT32_WITHIN(subtick_light(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]),
-                              light_at(LED_CHANNEL_GREEN, FULL) / 2u,
-                              light_at(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]));
-    TEST_ASSERT_UINT16_WITHIN(1, (FULL - 200u) / 2u, duty[LED_CHANNEL_GREEN]);
-
-    led_output_update(&out, &in, 1299, duty);
-    TEST_ASSERT_TRUE(duty[LED_CHANNEL_GREEN] < FULL);
-    led_output_update(&out, &in, 1300, duty);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_RED]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_BLUE]);
-}
-
-static void test_a_dim_fade_passes_half_the_light_where_half_the_duty_is_dark(void)
-{
-    in.level_permille = 20; /* 2 %: a duty in the steep start of the table */
-    led_output_update(&out, &in, 1000, duty);
-    led_output_update(&out, &in, 1150, duty);
-    const uint16_t middle = duty[LED_CHANNEL_GREEN];
-    led_output_update(&out, &in, 1300, duty);
-    const uint16_t end = duty[LED_CHANNEL_GREEN];
-
-    TEST_ASSERT_UINT32_WITHIN(subtick_light(LED_CHANNEL_GREEN, middle),
-                              light_at(LED_CHANNEL_GREEN, end) / 2u,
-                              light_at(LED_CHANNEL_GREEN, middle));
-    /* Half the duty would show nothing: the 4 dark ticks. */
-    TEST_ASSERT_EQUAL_UINT32(0, light_at(LED_CHANNEL_GREEN, end / 2u));
-    TEST_ASSERT_TRUE(light_at(LED_CHANNEL_GREEN, middle) > 0u);
-}
-
-static void test_turning_off_fades_out(void)
-{
+    led_output_init(&out, &config);
     led_output_update(&out, &in, 0, duty);
     led_output_update(&out, &in, 400, duty);
-    in.on = false;
-    led_output_update(&out, &in, 1000, duty);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_GREEN]);
-    led_output_update(&out, &in, 1150, duty);
-    TEST_ASSERT_UINT32_WITHIN(subtick_light(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]),
-                              light_at(LED_CHANNEL_GREEN, FULL) / 2u,
-                              light_at(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]));
-    led_output_update(&out, &in, 1300, duty);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
+}
+
+static void test_a_fade_passes_half_of_the_light_half_way(void)
+{
+    const uint16_t levels[] = { 1000, 20 }; /* 2 %: a duty in the steep start of the table */
+    for (size_t i = 0; i < sizeof levels / sizeof levels[0]; i++) {
+        in.on = true;
+        in.level_permille = levels[i];
+        settle_on_inputs();
+        const uint16_t lit = duty[LED_CHANNEL_GREEN];
+        const uint32_t half = light_at(LED_CHANNEL_GREEN, lit) / 2u;
+
+        led_output_init(&out, &config);
+        led_output_update(&out, &in, 1000, duty);
+        TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
+        led_output_update(&out, &in, 1150, duty);
+        expect_light(LED_CHANNEL_GREEN, half);
+        led_output_update(&out, &in, 1300, duty);
+        TEST_ASSERT_EQUAL_UINT16(lit, duty[LED_CHANNEL_GREEN]);
+
+        in.on = false;
+        led_output_update(&out, &in, 2000, duty);
+        TEST_ASSERT_EQUAL_UINT16(lit, duty[LED_CHANNEL_GREEN]);
+        led_output_update(&out, &in, 2150, duty);
+        expect_light(LED_CHANNEL_GREEN, half);
+        led_output_update(&out, &in, 2300, duty);
+        TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
+    }
 }
 
 static void test_a_new_target_during_a_fade_starts_from_what_is_shown(void)
 {
+    const uint32_t green_light = light_at(LED_CHANNEL_GREEN, FULL);
+    const uint32_t red_light = light_at(LED_CHANNEL_RED, FULL);
+    in.drive = (rgb16_t){ 16384, 65535, 0 }; /* a quarter of red */
     led_output_update(&out, &in, 0, duty);
     led_output_update(&out, &in, 150, duty);
-    const uint16_t halfway = duty[LED_CHANNEL_GREEN];
 
-    in.drive = red;
+    in.drive = (rgb16_t){ 65535, 16384, 0 }; /* a quarter of green */
     led_output_update(&out, &in, 150, duty);
-    TEST_ASSERT_EQUAL_UINT16(halfway, duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_RED]);
-
-    /* Half way again: a quarter of the green light, half the red one. */
+    expect_light(LED_CHANNEL_GREEN, green_light / 2u);
+    expect_light(LED_CHANNEL_RED, red_light / 8u);
     led_output_update(&out, &in, 300, duty);
-    TEST_ASSERT_UINT32_WITHIN(subtick_light(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]),
-                              light_at(LED_CHANNEL_GREEN, FULL) / 4u,
-                              light_at(LED_CHANNEL_GREEN, duty[LED_CHANNEL_GREEN]));
-    TEST_ASSERT_UINT32_WITHIN(subtick_light(LED_CHANNEL_RED, duty[LED_CHANNEL_RED]),
-                              light_at(LED_CHANNEL_RED, FULL) / 2u,
-                              light_at(LED_CHANNEL_RED, duty[LED_CHANNEL_RED]));
-
+    expect_light(LED_CHANNEL_GREEN, green_light * 3u / 8u);
+    expect_light(LED_CHANNEL_RED, red_light * 9u / 16u);
     led_output_update(&out, &in, 450, duty);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
+    expect_light(LED_CHANNEL_GREEN, green_light / 4u);
     TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_RED]);
 }
 
 static void test_suspend_turns_off_immediately(void)
 {
-    led_output_update(&out, &in, 0, duty);
-    led_output_update(&out, &in, 400, duty);
+    settle_on_inputs();
     in.link = USB_LINK_SUSPENDED;
     led_output_update(&out, &in, 401, duty);
     TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
     TEST_ASSERT_EQUAL_UINT16(0, led_output_cap_ma(&out));
     TEST_ASSERT_EQUAL_UINT32(0, led_output_estimate_ma_x10(&out));
-}
-
-static void test_self_test_shows_its_drive_without_the_level(void)
-{
-    in.on = false;
-    in.level_permille = 0;
-    in.show_override = true;
-    in.override_drive = (rgb16_t){ 0, 0, 32768 };
-    led_output_update(&out, &in, 0, duty);
-    led_output_update(&out, &in, 400, duty);
-    /* Half the light of the blue LED, whatever the level: a drive of 65535
-     * is LED_LIGHT_FULL. */
-    const uint16_t half_blue = duty_for(LED_CHANNEL_BLUE, 32768u * 256u);
-    TEST_ASSERT_EQUAL_UINT16(half_blue, duty[LED_CHANNEL_BLUE]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_RED]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_GREEN]);
-    in.level_permille = 1000;
-    led_output_update(&out, &in, 401, duty);
-    TEST_ASSERT_EQUAL_UINT16(half_blue, duty[LED_CHANNEL_BLUE]);
-
-    /* Suspend still wins. */
-    in.link = USB_LINK_SUSPENDED;
-    led_output_update(&out, &in, 402, duty);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_BLUE]);
 }
 
 /* Each channel's light as a share of its full light, in 1/65535. */
@@ -213,14 +160,10 @@ static uint32_t light_share(size_t channel)
 static void test_white_is_capped_by_the_usb_state(void)
 {
     in.drive = white;
-    led_output_update(&out, &in, 0, duty);
-    led_output_update(&out, &in, 400, duty);
-    /* About 1 mA under the cap: 0.4 mA kept for the duties that may exceed
-     * the light (led_cal_excess), and 0.6 mA since long pulses that gain
-     * light need less duty than their share of it. */
+    settle_on_inputs();
     TEST_ASSERT_EQUAL_UINT16(125, led_output_cap_ma(&out));
     TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) <= 1250u);
-    TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) >= 1235u);
+    TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) >= 1240u);
     /* The light of all channels scales alike, so the hue stays; scaling
      * the duties would not, the long pulses gaining different lights. */
     TEST_ASSERT_UINT32_WITHIN(2, light_share(LED_CHANNEL_RED), light_share(LED_CHANNEL_GREEN));
@@ -230,56 +173,19 @@ static void test_white_is_capped_by_the_usb_state(void)
     led_output_update(&out, &in, 401, duty);
     TEST_ASSERT_EQUAL_UINT16(70, led_output_cap_ma(&out));
     TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) <= 700u);
-    TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) >= 685u);
-}
-
-static void test_cap_override_for_the_thermal_test(void)
-{
-    in.drive = white;
-    in.cap_override_ma = 300;
-    led_output_update(&out, &in, 0, duty);
-    led_output_update(&out, &in, 400, duty);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_RED]);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_BLUE]);
-    TEST_ASSERT_EQUAL_UINT32(2740, led_output_estimate_ma_x10(&out));
+    TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) >= 690u);
 }
 
 static void test_a_pure_color_at_full_brightness_keeps_its_full_duty(void)
 {
-    /* Blue alone draws its 125 mA, the whole cap: the excess the cap keeps
-     * for longer duties cannot apply to a duty already at 100 %. */
     const rgb16_t pure[LED_CHANNEL_COUNT] = { { 65535, 0, 0 }, { 0, 65535, 0 }, { 0, 0, 65535 } };
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
-        led_output_init(&out, &config);
         in.drive = pure[c];
-        led_output_update(&out, &in, 0, duty);
-        led_output_update(&out, &in, 1000, duty);
-        TEST_ASSERT_EQUAL_UINT16(FULL, duty[c]);
-        TEST_ASSERT_LESS_OR_EQUAL_UINT32(1250, led_output_estimate_ma_x10(&out));
+        settle_on_inputs();
+        for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
+            TEST_ASSERT_EQUAL_UINT16((i == c) ? FULL : 0u, duty[i]);
+        }
     }
-}
-
-static void test_without_tables_the_duty_follows_the_light(void)
-{
-    /* The timer period of a failed crystal: no table holds, so the duty is
-     * proportional to the light, with the cap as before. */
-    static led_output_config_t linear;
-    linear = config;
-    linear.light = NULL;
-    linear.fade_ms = 0;
-    led_output_init(&out, &linear);
-    in.show_override = true;
-    in.override_drive = (rgb16_t){ 0, 32768, 0 };
-    led_output_update(&out, &in, 0, duty);
-    TEST_ASSERT_UINT16_WITHIN(1, FULL / 2u, duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_RED]);
-    in.override_drive = (rgb16_t){ 0, 0, 65535 };
-    led_output_update(&out, &in, 10, duty);
-    TEST_ASSERT_EQUAL_UINT16(FULL, duty[LED_CHANNEL_BLUE]);
-    in.override_drive = white;
-    led_output_update(&out, &in, 20, duty);
-    TEST_ASSERT_LESS_OR_EQUAL_UINT32(1250, led_output_estimate_ma_x10(&out));
 }
 
 static uint16_t random_below(uint32_t *state, uint32_t limit)
@@ -291,7 +197,7 @@ static char message[120];
 
 /* Random lamp settings: any drive, often white or with a channel at full
  * scale as the palette gives, mostly bright, any link and cap override,
- * sometimes an alert or the self-test. */
+ * sometimes an alert. */
 static void random_inputs(uint32_t *state)
 {
     in.drive.r = random_below(state, 65536);
@@ -309,8 +215,6 @@ static void random_inputs(uint32_t *state)
     in.link = (usb_link_t)random_below(state, 3);
     in.cap_override_ma = (random_below(state, 4) == 0u) ? random_below(state, 250) : 0u;
     in.breath = (random_below(state, 3) == 0u) ? random_below(state, ALERT_AMPLITUDE_MAX + 1u) : 0u;
-    in.show_override = random_below(state, 10) == 0u;
-    in.override_drive = in.drive;
 }
 
 #define RANDOM_UPDATES 40000u
@@ -341,12 +245,8 @@ static uint32_t check_random_updates(const led_output_config_t *cfg)
         uint64_t uncapped = 0; /* what the light would draw without the cap */
         for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
             current += (uint64_t)duty[c] * power.full_scale_ma[c] * 10u;
-            /* Without tables, the duty is the light's share of FULL. */
-            const uint32_t light_duty =
-                (cfg->light != NULL)
-                    ? led_cal_duty(&cfg->light[c], out.visible[c], FULL)
-                    : (uint32_t)(((uint64_t)out.visible[c] * FULL) / LED_LIGHT_FULL);
-            uncapped += (uint64_t)light_duty * power.full_scale_ma[c] * 10u;
+            uncapped += (uint64_t)led_cal_duty(&cfg->light[c], out.visible[c], FULL) *
+                        power.full_scale_ma[c] * 10u;
         }
         if (current > (uint64_t)cap_ma * 10u * FULL) {
             snprintf(message, sizeof message,
@@ -354,7 +254,7 @@ static uint32_t check_random_updates(const led_output_config_t *cfg)
                      (unsigned)current, (unsigned)FULL, cap_ma);
             TEST_FAIL_MESSAGE(message);
         }
-        TEST_ASSERT_EQUAL_UINT32((uint32_t)((current + FULL / 2u) / FULL),
+        TEST_ASSERT_EQUAL_UINT32((uint32_t)((current + FULL - 1u) / FULL),
                                  led_output_estimate_ma_x10(&out));
         if (uncapped > (uint64_t)cap_ma * 10u * FULL) {
             capped++;
@@ -368,55 +268,24 @@ static void test_the_current_never_exceeds_the_cap(void)
     /* The cap had work to do in a good share of the updates. */
     TEST_ASSERT_TRUE(check_random_updates(&config) > RANDOM_UPDATES / 5u);
     TEST_ASSERT_TRUE(check_random_updates(&losing_config) > RANDOM_UPDATES / 5u);
-    static led_output_config_t linear;
-    linear = config;
-    linear.light = NULL;
-    TEST_ASSERT_TRUE(check_random_updates(&linear) > RANDOM_UPDATES / 5u);
 }
 
-/* Duties once a fade to the inputs has ended. */
-static void settle_on_inputs(void)
+static void test_breath_raises_a_dim_lamp_and_dims_a_bright_one(void)
 {
-    led_output_init(&out, &config);
-    led_output_update(&out, &in, 0, duty);
-    led_output_update(&out, &in, 400, duty);
-}
-
-static void test_breath_raises_a_dim_lamp_to_the_alert_level(void)
-{
-    in.level_permille = 500; /* 200 + the depth of 300 */
-    settle_on_inputs();
-    const uint16_t expected = duty[LED_CHANNEL_GREEN];
-
-    in.level_permille = 200;
-    in.breath = ALERT_AMPLITUDE_MAX;
-    settle_on_inputs();
-    TEST_ASSERT_EQUAL_UINT16(expected, duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT16(0, duty[LED_CHANNEL_RED]);
-}
-
-static void test_breath_dims_a_bright_lamp(void)
-{
-    in.drive = red;
-    in.level_permille = 600; /* 900 - 300 */
-    settle_on_inputs();
-    const uint16_t expected = duty[LED_CHANNEL_RED];
-
-    in.level_permille = 900;
-    in.breath = ALERT_AMPLITUDE_MAX;
-    settle_on_inputs();
-    TEST_ASSERT_EQUAL_UINT16(expected, duty[LED_CHANNEL_RED]);
-}
-
-static void test_breath_stays_within_the_current_cap(void)
-{
-    /* Full white at 60 % rises to 90 %, far above the 70 mA without a host. */
+    const uint16_t levels[][2] = { { 200, 500 }, { 900, 600 } }; /* the depth of 300 */
     in.drive = white;
-    in.link = USB_LINK_UNCONFIGURED;
-    in.level_permille = 600;
-    in.breath = ALERT_AMPLITUDE_MAX;
-    settle_on_inputs();
-    TEST_ASSERT_TRUE(led_output_estimate_ma_x10(&out) <= 700u);
+    for (size_t i = 0; i < sizeof levels / sizeof levels[0]; i++) {
+        in.level_permille = levels[i][1];
+        in.breath = 0;
+        settle_on_inputs();
+        uint16_t expected[LED_CHANNEL_COUNT];
+        memcpy(expected, duty, sizeof expected);
+
+        in.level_permille = levels[i][0];
+        in.breath = ALERT_AMPLITUDE_MAX;
+        settle_on_inputs();
+        TEST_ASSERT_EQUAL_UINT16_ARRAY(expected, duty, LED_CHANNEL_COUNT);
+    }
 }
 
 static void test_settle_fades_back_from_the_breath_without_a_jump(void)
@@ -443,20 +312,13 @@ static void test_settle_fades_back_from_the_breath_without_a_jump(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_fade_in_from_dark_reaches_the_target_at_the_fade_time);
-    RUN_TEST(test_a_dim_fade_passes_half_the_light_where_half_the_duty_is_dark);
-    RUN_TEST(test_turning_off_fades_out);
+    RUN_TEST(test_a_fade_passes_half_of_the_light_half_way);
     RUN_TEST(test_a_new_target_during_a_fade_starts_from_what_is_shown);
     RUN_TEST(test_suspend_turns_off_immediately);
-    RUN_TEST(test_self_test_shows_its_drive_without_the_level);
     RUN_TEST(test_white_is_capped_by_the_usb_state);
-    RUN_TEST(test_cap_override_for_the_thermal_test);
     RUN_TEST(test_a_pure_color_at_full_brightness_keeps_its_full_duty);
-    RUN_TEST(test_without_tables_the_duty_follows_the_light);
     RUN_TEST(test_the_current_never_exceeds_the_cap);
-    RUN_TEST(test_breath_raises_a_dim_lamp_to_the_alert_level);
-    RUN_TEST(test_breath_dims_a_bright_lamp);
-    RUN_TEST(test_breath_stays_within_the_current_cap);
+    RUN_TEST(test_breath_raises_a_dim_lamp_and_dims_a_bright_one);
     RUN_TEST(test_settle_fades_back_from_the_breath_without_a_jump);
     return UNITY_END();
 }

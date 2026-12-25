@@ -5,60 +5,26 @@
  */
 #include "palette.h"
 
-_Static_assert(LAMP_SLOT_COUNT <= 16u, "the defined slots fit 16 bits");
+#include <string.h>
 
-static bool no_color(xy16_t color)
+void palette_init(palette_t *palette, const palette_color_t builtin[LAMP_COLOR_COUNT])
 {
-    return color.x == 0u && color.y == 0u;
+    *palette = (palette_t){ 0 };
+    memcpy(palette->slots, builtin, LAMP_COLOR_COUNT * sizeof builtin[0]);
 }
 
-void palette_init(palette_t *palette, const palette_builtin_t fixed[LAMP_COLOR_COUNT])
-{
-    *palette = (palette_t){ .fixed = fixed, .defined = PALETTE_FIXED_MASK };
-}
-
+/* A chromaticity has y above 0 (led_cal_xy_valid()). */
 bool palette_defined(const palette_t *palette, uint32_t slot)
 {
-    return slot < LAMP_SLOT_COUNT && (palette->defined & (1u << slot)) != 0u;
-}
-
-xy16_t palette_color(const palette_t *palette, uint32_t slot)
-{
-    if (!palette_defined(palette, slot)) {
-        const xy16_t none = { 0, 0 };
-        return none;
-    }
-    if (slot < LAMP_COLOR_COUNT) {
-        return palette->fixed[slot].xy;
-    }
-    return palette->custom[slot - LAMP_COLOR_COUNT];
-}
-
-rgb16_t palette_light(const palette_t *palette, uint32_t slot, const led_color_cal_t *cal)
-{
-    if (slot < LAMP_COLOR_COUNT) {
-        return palette->fixed[slot].drive;
-    }
-    /* An empty or unknown slot has no chromaticity: black. */
-    return led_cal_drive(cal, palette_color(palette, slot));
+    return slot < LAMP_SLOT_COUNT && palette->slots[slot].xy.y != 0u;
 }
 
 bool palette_color_is_valid(xy16_t color)
 {
-    return no_color(color) || led_cal_xy_valid(color);
+    return (color.x == 0u && color.y == 0u) || led_cal_xy_valid(color);
 }
 
-bool palette_set(palette_t *palette, uint32_t slot, xy16_t color)
+void palette_set(palette_t *palette, const led_color_cal_t *cal, uint32_t slot, xy16_t color)
 {
-    if (slot < LAMP_COLOR_COUNT || slot >= LAMP_SLOT_COUNT || !palette_color_is_valid(color)) {
-        return false;
-    }
-    const uint16_t bit = (uint16_t)(1u << slot);
-    palette->custom[slot - LAMP_COLOR_COUNT] = color;
-    if (no_color(color)) {
-        palette->defined = (uint16_t)(palette->defined & ~bit);
-    } else {
-        palette->defined = (uint16_t)(palette->defined | bit);
-    }
-    return true;
+    palette->slots[slot] = (palette_color_t){ .drive = led_cal_drive(cal, color), .xy = color };
 }

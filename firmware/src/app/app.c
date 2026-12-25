@@ -47,11 +47,6 @@ void app_apply_request(const lamp_request_t *request)
     }
 }
 
-xy16_t app_lamp_xy(void)
-{
-    return palette_color(&app.palette, app.lamp.color);
-}
-
 uint16_t app_level_permille(void)
 {
     return brightness_level_permille(&app.brightness, app.lamp.brightness_mode,
@@ -74,20 +69,17 @@ bool app_set_touch_cycle(const touch_cycle_t *cycle)
     return true;
 }
 
-bool app_set_color(uint32_t slot, xy16_t color)
+void app_set_color(uint32_t slot, xy16_t color)
 {
-    if (!palette_set(&app.palette, slot, color)) {
-        return false;
-    }
+    palette_set(&app.palette, &app_led_color_cal, slot, color);
     if (palette_defined(&app.palette, slot)) {
-        return true; /* a lamp showing it fades to the new color */
+        return; /* a lamp showing it fades to the new color */
     }
     touch_cycle_remove(&app.cycle, slot);
     if (app.lamp.color == slot) {
         app.lamp.color = app.cycle.slots[0];
         app.source = CHANGE_SOURCE_HOST;
     }
-    return true;
 }
 
 /* --- Alert ----------------------------------------------------------- */
@@ -345,7 +337,7 @@ static void task_als(uint32_t now_ms)
         als->errors = 0;
         als->count = count;
         als->lux_milli = veml7700_lux_milli(count);
-        brightness_update_lux(&app.brightness, als->lux_milli, now_ms);
+        brightness_update_lux(&app.brightness, als->lux_milli);
         als->read_ms = now_ms + VEML7700_INTEGRATION_MS;
         return;
     }
@@ -358,8 +350,7 @@ static void task_als(uint32_t now_ms)
     }
 }
 
-/* Feeds the running self-test; returns the color it wants shown. */
-static rgb16_t run_self_test(uint32_t now_ms)
+static self_test_light_t run_self_test(uint32_t now_ms)
 {
     const self_test_inputs_t measurements = {
         .light_present = app.als.present,
@@ -374,7 +365,7 @@ static rgb16_t run_self_test(uint32_t now_ms)
         }
         app.self_test_report = true;
     }
-    return self_test_color(&app.self_test, now_ms);
+    return self_test_light(&app.self_test, now_ms);
 }
 
 void app_start_self_test(uint8_t seq)
@@ -389,16 +380,20 @@ static void task_output(uint32_t now_ms)
     const bool testing = self_test_running(&app.self_test);
     update_auto_off(now_ms);
     const uint16_t breath = update_alert(now_ms, testing); /* may turn the lamp off */
-    const led_output_inputs_t inputs = {
+    led_output_inputs_t inputs = {
         .on = app.lamp.on,
-        .drive = palette_light(&app.palette, app.lamp.color, &app_led_color_cal),
+        .drive = app.palette.slots[app.lamp.color].drive,
         .level_permille = color_level_shown(app_level_permille(), APP_LED_FLOOR_PERMILLE),
         .link = app.link,
         .cap_override_ma = app.cap_override_ma,
-        .show_override = testing,
-        .override_drive = testing ? run_self_test(now_ms) : (rgb16_t){ 0, 0, 0 },
         .breath = breath,
     };
+    if (testing) {
+        const self_test_light_t test = run_self_test(now_ms);
+        inputs.on = true;
+        inputs.drive = test.drive;
+        inputs.level_permille = test.level_permille;
+    }
     led_output_update(&app.output, &inputs, now_ms, app.duty);
 #if DISLED_DEBUG
     app_console_raw_output(app.duty);

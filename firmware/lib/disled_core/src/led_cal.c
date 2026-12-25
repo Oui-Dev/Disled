@@ -15,30 +15,6 @@
 
 static const rgb16_t black = { 0, 0, 0 };
 
-static uint32_t magnitude(int32_t x)
-{
-    return (x < 0) ? (uint32_t)(-x) : (uint32_t)x;
-}
-
-/* Right shifts that leave `x` with `bits` bits at most. */
-static uint32_t shift_to_bits(uint32_t x, uint32_t bits)
-{
-    uint32_t shift = 0;
-    while ((x >> shift) >> bits != 0u) {
-        shift++;
-    }
-    return shift;
-}
-
-/* x / 2^shift rounded to the nearest, without shifting a negative value
- * (implementation defined in C). */
-static int32_t shift_signed(int32_t x, uint32_t shift)
-{
-    const uint32_t half = (shift == 0u) ? 0u : (1u << (shift - 1u));
-    const uint32_t m = (((uint32_t)((x < 0) ? -x : x)) + half) >> shift;
-    return (x < 0) ? -(int32_t)m : (int32_t)m;
-}
-
 /* The drive of the chromaticity x, y through the matrix, unscaled. With x,
  * y and z = 1 - x - y from 0 to 65535 each, and the magnitudes of a row at
  * most 32767 in all, |d| < 2^31. */
@@ -53,26 +29,6 @@ static void through(const led_color_cal_t *cal, uint32_t x, uint32_t y,
         }
         d[i] = sum;
     }
-}
-
-/* Rounds `v` to `bits` significant bits, its largest magnitude then at most
- * 2^bits. False when every value is 0. */
-static bool round_to_bits(int32_t v[LED_CHANNEL_COUNT], uint32_t bits)
-{
-    uint32_t largest = 0;
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        if (magnitude(v[i]) > largest) {
-            largest = magnitude(v[i]);
-        }
-    }
-    if (largest == 0u) {
-        return false;
-    }
-    const uint32_t shift = shift_to_bits(largest, bits);
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        v[i] = shift_signed(v[i], shift);
-    }
-    return true;
 }
 
 bool led_cal_xy_valid(xy16_t xy)
@@ -90,32 +46,24 @@ rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy)
     int32_t white[LED_CHANNEL_COUNT];
     through(cal, xy.x, xy.y, d);
     through(cal, LED_WHITE_X, LED_WHITE_Y, white);
-    /* Only the directions count, since the scales cancel out below: the
-     * drive to 15 significant bits, |d| <= 32768, a relative resolution of
-     * 2^-15, and the white, above 0 on every channel (led_color_cal_t),
-     * to 14, white <= 16384. */
-    if (!round_to_bits(d, 15u) || !round_to_bits(white, 14u)) {
-        return black;
-    }
 
     /* Outside the gamut, add k white, k = max(-d / white) over the negative
-     * channels: the channel m that sets k reads 0. The cross products stay
-     * at most 32768 * 16384 = 2^29. */
+     * channels: the channel m that sets k reads 0. */
     size_t m = LED_CHANNEL_COUNT;
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        if (d[i] < 0 && (m == LED_CHANNEL_COUNT || -d[i] * white[m] > -d[m] * white[i])) {
+        if (d[i] < 0 &&
+            (m == LED_CHANNEL_COUNT || -(int64_t)d[i] * white[m] > -(int64_t)d[m] * white[i])) {
             m = i;
         }
     }
-    uint32_t e[LED_CHANNEL_COUNT];
-    uint32_t top = 0;
+    uint64_t e[LED_CHANNEL_COUNT];
+    uint64_t top = 0;
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
         if (m == LED_CHANNEL_COUNT) {
-            e[i] = (uint32_t)d[i]; /* no channel is negative */
+            e[i] = (uint64_t)d[i]; /* no channel is negative */
         } else {
-            /* white[m] * (d[i] + k * white[i]) = d[i] * white[m] - d[m] *
-             * white[i], from 0 to 2 * 2^29 = 2^30. */
-            e[i] = (uint32_t)(d[i] * white[m] - d[m] * white[i]);
+            /* white[m] * (d[i] + k * white[i]), from 0 to below 2^63. */
+            e[i] = (uint64_t)((int64_t)d[i] * white[m] - (int64_t)d[m] * white[i]);
         }
         if (e[i] > top) {
             top = e[i];
@@ -125,13 +73,15 @@ rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy)
         return black;
     }
 
-    /* The largest channel to 65535, both sides on 16 bits: (e >> s) * 65535
-     * <= 65535^2 < 2^32. */
-    const uint32_t s = shift_to_bits(top, 16u);
-    const uint32_t den = top >> s;
+    /* The largest channel to 65535, without a 64-bit division: 65535^2 < 2^32. */
+    uint32_t shift = 0;
+    while ((top >> shift) > 0xFFFFu) {
+        shift++;
+    }
+    const uint32_t den = (uint32_t)(top >> shift);
     uint16_t out[LED_CHANNEL_COUNT];
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        out[i] = (uint16_t)(((e[i] >> s) * 65535u + den / 2u) / den);
+        out[i] = (uint16_t)(((uint32_t)(e[i] >> shift) * 65535u + den / 2u) / den);
     }
     const rgb16_t result = { out[LED_CHANNEL_RED], out[LED_CHANNEL_GREEN], out[LED_CHANNEL_BLUE] };
     return result;
@@ -179,44 +129,4 @@ uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full)
         }
     }
     return (uint16_t)(low * PWM_DITHER_SUBTICKS + sub);
-}
-
-uint16_t led_cal_excess(const led_light_cal_t *cal, uint16_t full)
-{
-    /* light * full / LED_LIGHT_FULL is lu / 256 * full / (full - offset).
-     * The duty chosen exceeds it:
-     * - by the duty less the light / 256 of a whole tick, the largest within
-     *   a tick since both are linear in between, or by the offset in the
-     *   linear part;
-     * - by half a step of the table, the duty being the nearest one, at
-     *   least half a sub-tick in the linear part;
-     * - with a negative offset, by up to 16 N * |offset| / full in the table,
-     *   where full / (full - offset) shrinks light / 256. Near the top of
-     *   the table the shrink grows a little past that, but there the first
-     *   term is negative (16 n - light / 256 < 16 n - 16 N <= 0), which
-     *   covers it. */
-    uint32_t worst = (cal->offset > 0) ? (uint32_t)cal->offset : 0u;
-    /* The rise of a table entry over one tick is also the rise of the light,
-     * in LU, per sub-tick within that tick; the linear part rises 256 LU per
-     * sub-tick. */
-    uint32_t rise_max = LU_SUBTICK;
-    for (uint32_t n = 1; n <= N; n++) {
-        /* light / 256, in sub-ticks */
-        const uint32_t lit = (uint32_t)cal->light[n] / PWM_DITHER_SUBTICKS;
-        const uint32_t duty = n * PWM_DITHER_SUBTICKS;
-        if (duty > lit && duty - lit > worst) {
-            worst = duty - lit;
-        }
-        const uint32_t rise = (uint32_t)cal->light[n] - cal->light[n - 1u];
-        if (rise > rise_max) {
-            rise_max = rise;
-        }
-    }
-    /* The nearest duty overshoots the light by half a sub-tick's rise at
-     * most: rise_max / 2 LU, that is rise_max / 512 sub-ticks, rounded up. */
-    worst += (rise_max + 2u * LU_SUBTICK - 1u) / (2u * LU_SUBTICK);
-    if (cal->offset < 0) {
-        worst += (N * PWM_DITHER_SUBTICKS * (uint32_t)(-cal->offset) + full - 1u) / full;
-    }
-    return (uint16_t)worst;
 }

@@ -45,7 +45,7 @@ main loop ── touch task ─> touch_detector
                              ─> finger on the lid ─> the auto-off waits again
           ── ALS task ─> VEML7700 count at one range, every 400 ms
                                      ─> lux ─> brightness
-          ── output task (10 ms) ─> auto-off, palette, color calibration ─> led_output:
+          ── output task (10 ms) ─> auto-off, palette ─> led_output:
                                      level, fade, alert breath, power cap,
                                      light tables ─> duties in 1/16 tick ─> led_pwm
           ── usb task ─> TinyUSB, link state (unconfigured/configured/suspended)
@@ -146,14 +146,14 @@ none, so a measured table per channel (`led_cal`) turns light into duty.
 The table holds the measured light of every pulse length up to 128 ticks,
 and a straight line beyond. The dithering mixes two neighbouring lengths
 linearly, so the table inverts exactly. The fade mixes light, the alert
-breath scales it, and the current cap scales the three channels alike, from
-a bound that the duties cannot exceed.
+breath scales it, and the current cap scales the three channels alike until
+the current of the duties fits.
 
-The palette (`palette`) holds the four built-in colors and the custom ones
-that the host sets, all at full brightness; the level then scales their
-light, level 1 % showing 3 % of perceived brightness (`color_level_shown`).
-The built-in colors are LED drives, given with the chromaticity of their
-light. A custom color comes as a CIE 1931 chromaticity, x and y, and a 3x3
+The palette (`palette`) holds the LED drive and the chromaticity of the four
+built-in colors and of the custom ones that the host sets, all at full
+brightness; the level then scales their light, level 1 % showing 3 % of
+perceived brightness (`color_level_shown`). The built-in colors are given
+with both. A custom color comes as a CIE 1931 chromaticity, x and y, and a 3x3
 matrix (`led_cal_drive`) turns x, y and 1 − x − y into the light of the
 three LEDs that has that very chromaticity, without a division: the scale
 of the product drops out when the largest channel goes back to full light.

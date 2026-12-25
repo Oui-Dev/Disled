@@ -41,7 +41,7 @@ static proto_state_t observe(void)
         .link = (uint8_t)app.link,
         .source = (uint8_t)app.source,
         .touch_mode = (uint8_t)app.lamp.touch_mode,
-        .xy = app_lamp_xy(),
+        .xy = app.palette.slots[app.lamp.color].xy,
     };
     return state;
 }
@@ -211,14 +211,12 @@ static proto_status_t execute(const proto_report_t *command, proto_report_t *rep
             write_state(reply, seq);
             break;
         case PROTO_CMD_SET_COLOR:
-            if (!app_set_color(body->set_color.slot, body->set_color.xy)) {
-                return PROTO_ERR_BAD_VALUE;
-            }
+            app_set_color(body->set_color.slot, body->set_color.xy);
             break;
         case PROTO_CMD_GET_COLOR:
             begin(reply, PROTO_MSG_COLOR, seq, sizeof reply->body.color);
             reply->body.color.slot = body->get_color.slot;
-            reply->body.color.xy = palette_color(&app.palette, body->get_color.slot);
+            reply->body.color.xy = app.palette.slots[body->get_color.slot].xy;
             break;
         case PROTO_CMD_SET_TOUCH_CYCLE:
             if (!app_set_touch_cycle(&body->set_touch_cycle)) {

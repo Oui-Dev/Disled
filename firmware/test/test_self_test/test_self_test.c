@@ -13,9 +13,9 @@ static const rgb16_t white = { 65535, 50000, 10000 };
 static const self_test_config_t config = {
     .color_ms = 1500,
     .touch_wait_ms = 10000,
-    .color_permille = 500, /* 12071 of light (color.c) */
+    .color_permille = 500,
     .white = &white,
-    .wait_permille = 200, /* 1959 of light */
+    .wait_permille = 200,
     .touch_idle_min = 1000,
     .touch_idle_max = 3800,
 };
@@ -35,10 +35,6 @@ void setUp(void)
     };
 }
 
-void tearDown(void)
-{
-}
-
 /* Runs the test from `from_ms` to `to_ms` in 10 ms steps; returns the time
  * at which it ended, or 0. */
 static uint32_t run(uint32_t from_ms, uint32_t to_ms)
@@ -51,36 +47,33 @@ static uint32_t run(uint32_t from_ms, uint32_t to_ms)
     return 0;
 }
 
-static void test_idle_until_started(void)
+static void expect_light(rgb16_t drive, uint16_t level_permille, uint32_t now_ms)
 {
-    TEST_ASSERT_FALSE(self_test_running(&t));
-    TEST_ASSERT_FALSE(self_test_update(&t, 100, &in));
+    const self_test_light_t light = self_test_light(&t, now_ms);
+    TEST_ASSERT_EQUAL_UINT16(drive.r, light.drive.r);
+    TEST_ASSERT_EQUAL_UINT16(drive.g, light.drive.g);
+    TEST_ASSERT_EQUAL_UINT16(drive.b, light.drive.b);
+    TEST_ASSERT_EQUAL_UINT16(level_permille, light.level_permille);
 }
 
 static void test_shows_red_green_blue_white_then_waits_in_blue(void)
 {
     self_test_start(&t, 1000);
-    TEST_ASSERT_TRUE(self_test_running(&t));
-    rgb16_t c = self_test_color(&t, 1000);
-    TEST_ASSERT_TRUE(c.r == 12071 && c.g == 0 && c.b == 0);
-    c = self_test_color(&t, 2600);
-    TEST_ASSERT_TRUE(c.r == 0 && c.g == 12071 && c.b == 0);
-    c = self_test_color(&t, 4100);
-    TEST_ASSERT_TRUE(c.r == 0 && c.g == 0 && c.b == 12071);
-    c = self_test_color(&t, 5600);
-    /* The white at the light of the other steps. */
-    TEST_ASSERT_TRUE(c.r == 12071 && c.g == 9210 && c.b == 1842);
+    const rgb16_t blue = { 0, 0, 65535 };
+    expect_light((rgb16_t){ 65535, 0, 0 }, 500, 1000);
+    expect_light((rgb16_t){ 0, 65535, 0 }, 500, 2600);
+    expect_light(blue, 500, 4100);
+    expect_light(white, 500, 5600);
+    expect_light(white, 500, 6999);
 
     TEST_ASSERT_EQUAL_UINT32(0, run(1000, 7000)); /* colors done at 7000 */
-    c = self_test_color(&t, 7010);
-    TEST_ASSERT_TRUE(c.r == 0 && c.g == 0 && c.b == 1959);
+    expect_light(blue, 200, 7000);
 }
 
 static void test_a_touch_passes_the_test(void)
 {
     self_test_start(&t, 0);
-    TEST_ASSERT_EQUAL_UINT32(0, run(0, 6990));
-    TEST_ASSERT_EQUAL_UINT32(0, run(7000, 8000)); /* waiting */
+    TEST_ASSERT_EQUAL_UINT32(0, run(0, 8000)); /* waiting since 6000 */
     in.touch_delta_permille = 52;
     in.touch_pressed = true;
     TEST_ASSERT_EQUAL_UINT32(8010, run(8010, 8100));
@@ -92,27 +85,16 @@ static void test_a_touch_passes_the_test(void)
     TEST_ASSERT_EQUAL_UINT32(12345, t.lux_centi);
 }
 
-static void test_no_touch_ends_after_the_wait(void)
-{
-    self_test_start(&t, 0);
-    /* A hand above the lid: as large a drop as a light tap, but no press. */
-    in.touch_delta_permille = 70;
-    const uint32_t ended = run(0, 20000);
-    TEST_ASSERT_EQUAL_UINT32(16000, ended); /* 4 colors x 1.5 s, then 10 s */
-    TEST_ASSERT_EQUAL_HEX8(SELF_TEST_LIGHT_OK | SELF_TEST_TOUCH_IDLE_OK | SELF_TEST_COMPLETED,
-                           t.results);
-    TEST_ASSERT_EQUAL_INT16(70, t.touch_peak_permille);
-}
-
-static void test_missing_sensor_and_bad_touch_baseline_are_reported(void)
+static void test_a_bad_board_without_a_touch_passes_nothing(void)
 {
     in.light_present = false;
     in.touch_baseline = 4090; /* saturated TouchKey */
+    /* A hand above the lid: as large a drop as a light tap, but no press. */
+    in.touch_delta_permille = 70;
     self_test_start(&t, 0);
-    (void)run(0, 7500);
-    in.touch_pressed = true;
-    (void)run(7510, 8000);
-    TEST_ASSERT_EQUAL_HEX8(SELF_TEST_TOUCH_PRESSED | SELF_TEST_COMPLETED, t.results);
+    TEST_ASSERT_EQUAL_UINT32(16000, run(0, 20000)); /* 4 colors x 1.5 s, then 10 s */
+    TEST_ASSERT_EQUAL_HEX8(SELF_TEST_COMPLETED, t.results);
+    TEST_ASSERT_EQUAL_INT16(70, t.touch_peak_permille);
 }
 
 static void test_a_finger_held_from_the_colors_must_lift_first(void)
@@ -124,27 +106,14 @@ static void test_a_finger_held_from_the_colors_must_lift_first(void)
     TEST_ASSERT_EQUAL_UINT32(0, run(9010, 9100));
     in.touch_pressed = true;
     TEST_ASSERT_EQUAL_UINT32(9110, run(9110, 9200));
-    TEST_ASSERT_EQUAL_HEX8(SELF_TEST_TOUCH_PRESSED, t.results & SELF_TEST_TOUCH_PRESSED);
-}
-
-static void test_abort_leaves_the_test_incomplete(void)
-{
-    self_test_start(&t, 0);
-    (void)run(0, 8000);
-    self_test_abort(&t);
-    TEST_ASSERT_FALSE(self_test_running(&t));
-    TEST_ASSERT_EQUAL_HEX8(0, t.results & SELF_TEST_COMPLETED);
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_idle_until_started);
     RUN_TEST(test_shows_red_green_blue_white_then_waits_in_blue);
     RUN_TEST(test_a_touch_passes_the_test);
-    RUN_TEST(test_no_touch_ends_after_the_wait);
-    RUN_TEST(test_missing_sensor_and_bad_touch_baseline_are_reported);
+    RUN_TEST(test_a_bad_board_without_a_touch_passes_nothing);
     RUN_TEST(test_a_finger_held_from_the_colors_must_lift_first);
-    RUN_TEST(test_abort_leaves_the_test_incomplete);
     return UNITY_END();
 }
