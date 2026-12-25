@@ -120,6 +120,7 @@ fn run(args: Args) -> Result<(), String> {
         None => println!("  no flash: the lamps keep their firmware"),
     }
     println!("  log       {}", report.path().display());
+    println!("Quit the Disled app first: it would drive each lamp at the same time.");
 
     let mut station = Station {
         api,

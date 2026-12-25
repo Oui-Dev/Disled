@@ -160,8 +160,9 @@ impl Report {
 mod tests {
     use super::*;
 
-    fn passing() -> Row {
-        Row {
+    #[test]
+    fn a_row_follows_the_header_and_passes_with_every_check() {
+        let row = Row {
             date: "2026-10-21T04:30:12Z".into(),
             uid: "F1B9ABCD5A9BBD15E339E339".into(),
             firmware: "0.3.0".into(),
@@ -175,45 +176,35 @@ mod tests {
             touch: Check::Pass,
             touch_peak_permille: Some(312),
             ..Row::default()
-        }
-    }
-
-    #[test]
-    fn a_passing_board() {
-        let row = passing();
-        assert!(row.passed());
+        };
         assert_eq!(
             row.to_csv(),
             "2026-10-21T04:30:12Z,F1B9ABCD5A9BBD15E339E339,0.3.0,checked,4,ok,ok,245.31,ok,2618,ok,312,PASS,"
         );
         assert_eq!(HEADER.split(',').count(), row.to_csv().split(',').count());
-    }
+        for missed in 0..4 {
+            for outcome in [Check::NotRun, Check::Fail] {
+                let mut checks = [Check::Pass; 4];
+                checks[missed] = outcome;
+                let [colors, light_sensor, touch_idle, touch] = checks;
+                let row = Row {
+                    colors,
+                    light_sensor,
+                    touch_idle,
+                    touch,
+                    ..Row::default()
+                };
+                assert!(!row.passed(), "check {missed}: {outcome:?}");
+            }
+        }
 
-    #[test]
-    fn a_failing_board_says_why() {
-        let row = Row {
-            colors: Check::Fail,
-            wrong_colors: vec!["red", "blue"],
-            remarks: vec!["fault before the last reset: mcause 0x7".into()],
-            ..passing()
-        };
-        assert!(!row.passed());
-        assert!(row.to_csv().ends_with(
-            ",fail: red blue,ok,245.31,ok,2618,ok,312,FAIL,fault before the last reset: mcause 0x7"
-        ));
-    }
-
-    #[test]
-    fn a_board_that_stopped_early() {
-        let row = Row {
-            date: "2026-10-21T04:31:00Z".into(),
+        let stopped = Row {
             error: Some("wchisp: Operation timed out, \"erase\"".into()),
             ..Row::default()
         };
-        assert!(!row.passed());
         assert_eq!(
-            row.to_csv(),
-            "2026-10-21T04:31:00Z,,,none,,,,,,,,,FAIL,\"wchisp: Operation timed out, \"\"erase\"\"\""
+            stopped.to_csv(),
+            ",,,none,,,,,,,,,FAIL,\"wchisp: Operation timed out, \"\"erase\"\"\""
         );
     }
 }

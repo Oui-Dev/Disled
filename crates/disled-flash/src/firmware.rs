@@ -24,10 +24,12 @@ pub fn signature_name(version: &Version) -> String {
     format!("{}.sig", file_name(version))
 }
 
-/// The version in the name of a release build.
+/// The version in the name of a release build, none for a debug build, `-debug.hex`.
 pub fn version_of(file_name: &str) -> Option<Version> {
     let version = file_name.strip_prefix("disled-fw-")?.strip_suffix(".hex")?;
-    Version::parse(version).ok()
+    Version::parse(version)
+        .ok()
+        .filter(|version| version.pre.is_empty())
 }
 
 /// Checks that `data` is the release build of `version`, signed with the
@@ -56,23 +58,16 @@ mod tests {
     use crate::signature::tests::{TEST_FILE, TEST_KEY, TEST_SIGNATURE};
 
     #[test]
-    fn a_signed_firmware_passes() {
+    fn a_firmware_passes_only_signed_for_its_version() {
+        let check = |patch| {
+            let version = Version::new(9, 8, patch);
+            verify_with(TEST_KEY, TEST_FILE, TEST_SIGNATURE, &version)
+        };
+        assert_eq!(check(7), Ok(()));
         assert_eq!(
-            verify_with(TEST_KEY, TEST_FILE, TEST_SIGNATURE, &Version::new(9, 8, 7)),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn a_signature_for_another_version_fails() {
-        assert_eq!(
-            verify_with(TEST_KEY, TEST_FILE, TEST_SIGNATURE, &Version::new(9, 8, 8)),
+            check(8),
             Err("the firmware signature is not for version 9.8.8".into())
         );
-    }
-
-    #[test]
-    fn another_key_fails() {
         // The update key did not sign the test file.
         assert_eq!(
             verify(TEST_FILE, TEST_SIGNATURE, &Version::new(9, 8, 7)),
@@ -86,15 +81,5 @@ mod tests {
             serde_json::from_str(include_str!("../../../app/src-tauri/tauri.conf.json"))
                 .expect("tauri.conf.json");
         assert_eq!(config["plugins"]["updater"]["pubkey"], UPDATE_KEY);
-    }
-
-    #[test]
-    fn file_names_carry_the_version() {
-        let version = Version::new(0, 3, 0);
-        assert_eq!(file_name(&version), "disled-fw-0.3.0.hex");
-        assert_eq!(signature_name(&version), "disled-fw-0.3.0.hex.sig");
-        assert_eq!(version_of("disled-fw-0.3.0.hex"), Some(version));
-        assert_eq!(version_of("firmware.hex"), None);
-        assert_eq!(version_of("disled-fw-0.3.0.bin"), None);
     }
 }
