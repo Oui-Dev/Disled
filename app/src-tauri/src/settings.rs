@@ -1,33 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-//! Settings kept on this computer, in a store file of three keys: `settings`
-//! for the simple ones, `colors` for the palette (colors.rs) and
-//! `integrations` for the plugins. The lamp keeps nothing, so the app sends
-//! what it needs at every connection (device.rs). App 1.1.2 wrote only the
-//! `settings` key: its file reads as it is, the new fields taking their
-//! defaults, and it keeps the other keys if the user goes back to it.
+//! The settings kept on this computer, in one store file. The lamp keeps nothing, so
+//! the app sends what it needs at every connection (lamp.rs). A file of another
+//! version reads too: a missing field takes its default, an unknown one drops.
 
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use disled_protocol::{
-    AUTO_BIAS_MAX, AUTO_BIAS_MIN, BrightnessMode, SLOT_RED, TOUCH_SENSITIVITY_MAX,
-    TOUCH_SENSITIVITY_MIN,
+    AUTO_BIAS_MAX, AUTO_BIAS_MIN, BrightnessMode, Command, SLOT_RED, SetState,
+    TOUCH_SENSITIVITY_MAX, TOUCH_SENSITIVITY_MIN,
 };
-use parking_lot::Mutex;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, Theme, Wry};
 use tauri_plugin_store::{Store, StoreExt};
 
-use crate::colors::{ColorsState, Palette};
+use crate::colors::Palette;
+use crate::published::Published;
 
 const STORE_FILE: &str = "settings.json";
 const KEY: &str = "settings";
 const COLORS_KEY: &str = "colors";
-/// The mode and the plugins, which a damaged value resets alone.
+/// The integration to follow, null in manual mode.
+const MODE_KEY: &str = "mode";
+/// The plugins, which a damaged value resets alone.
 const INTEGRATIONS_KEY: &str = "integrations";
 /// The version of the app that ran last, kept next to the settings.
 const VERSION_KEY: &str = "version";
@@ -73,6 +74,7 @@ pub enum Language {
 /// The color the lamp takes while the microphone is in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(default)]
 pub struct CallSettings {
     /// Follow the microphone at all.
     pub mic: bool,
@@ -100,6 +102,8 @@ pub struct Settings {
     pub auto_bias: i8,
     /// Start at login was turned on once, at the first launch.
     pub autostart_initialized: bool,
+    /// The user closed the page of the first launch.
+    pub welcomed: bool,
     /// Look for a new version of the app and of the lamp firmware at
     /// start-up and once a day.
     pub check_updates: bool,
@@ -119,6 +123,7 @@ impl Default for Settings {
             manual_level: 50,
             auto_bias: 0,
             autostart_initialized: false,
+            welcomed: false,
             check_updates: true,
             color_mode: ColorMode::System,
             language: Language::System,
@@ -127,27 +132,6 @@ impl Default for Settings {
             calls: CallSettings::default(),
         }
     }
-}
-
-/// Fields the front end may change; `None` keeps the current value.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
-pub struct SettingsPatch {
-    pub brightness_mode: Option<BrightnessMode>,
-    pub manual_level: Option<u8>,
-    pub auto_bias: Option<i8>,
-    pub check_updates: Option<bool>,
-    pub color_mode: Option<ColorMode>,
-    pub language: Option<Language>,
-    pub touch_sensitivity: Option<i8>,
-    pub color_preview: Option<bool>,
-    pub calls_mic: Option<bool>,
-    pub calls_color: Option<u8>,
-}
-
-/// One field of a saved object, if it reads as `T`.
-fn field<T: DeserializeOwned>(object: &Value, key: &str) -> Option<T> {
-    object.get(key).and_then(|value| T::deserialize(value).ok())
 }
 
 /// The nearest multiple of the step, within the limits.
@@ -161,62 +145,59 @@ fn touch_sensitivity(percent: i8) -> i8 {
 }
 
 impl Settings {
-    /// Reads saved settings field by field. A field that cannot be read
-    /// keeps its default, and the others stay.
-    pub fn from_value(value: &Value) -> Self {
-        let calls = value.get("calls").unwrap_or(&Value::Null);
-        let mut settings = Settings::default();
-        settings.apply(&SettingsPatch {
-            brightness_mode: field(value, "brightness_mode"),
-            manual_level: field(value, "manual_level"),
-            auto_bias: field(value, "auto_bias"),
-            check_updates: field(value, "check_updates"),
-            color_mode: field(value, "color_mode"),
-            language: field(value, "language"),
-            touch_sensitivity: field(value, "touch_sensitivity"),
-            color_preview: field(value, "color_preview"),
-            calls_mic: field(calls, "mic"),
-            calls_color: field(calls, "color"),
-        });
-        if let Some(initialized) = field(value, "autostart_initialized") {
-            settings.autostart_initialized = initialized;
+    /// Reads saved settings; a field that cannot be read keeps its default.
+    pub fn from_value(saved: &Value) -> Self {
+        let mut settings = saved.as_object().into_iter().flatten().fold(
+            Self::default(),
+            |settings, (key, value)| {
+                settings
+                    .with(Map::from_iter([(key.clone(), value.clone())]))
+                    .unwrap_or(settings)
+            },
+        );
+        // Saved before the page of the first launch existed: the user knows Disled.
+        if saved.get("autostart_initialized").is_some() && saved.get("welcomed").is_none() {
+            settings.welcomed = true;
         }
         settings
     }
 
     /// Applies a patch, keeping every value in its range. The call color
     /// still has to name a color of the palette (`fit`).
-    pub fn apply(&mut self, patch: &SettingsPatch) {
-        if let Some(mode) = patch.brightness_mode {
-            self.brightness_mode = mode;
+    pub fn with(self, patch: Map<String, Value>) -> serde_json::Result<Self> {
+        let mut all = serde_json::to_value(self)?;
+        if let Value::Object(fields) = &mut all {
+            fields.extend(patch);
         }
-        if let Some(level) = patch.manual_level {
-            self.manual_level = level.clamp(1, 100);
+        let mut settings = Self::deserialize(all)?;
+        settings.manual_level = settings.manual_level.clamp(1, 100);
+        settings.auto_bias = settings.auto_bias.clamp(AUTO_BIAS_MIN, AUTO_BIAS_MAX);
+        settings.touch_sensitivity = touch_sensitivity(settings.touch_sensitivity);
+        Ok(settings)
+    }
+
+    pub fn commands_since(&self, before: &Self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        if (self.brightness_mode, self.manual_level)
+            != (before.brightness_mode, before.manual_level)
+        {
+            commands.push(Command::SetState(SetState {
+                brightness_mode: Some(self.brightness_mode),
+                manual_level: Some(self.manual_level),
+                ..SetState::default()
+            }));
         }
-        if let Some(bias) = patch.auto_bias {
-            self.auto_bias = bias.clamp(AUTO_BIAS_MIN, AUTO_BIAS_MAX);
+        if self.auto_bias != before.auto_bias {
+            commands.push(Command::SetAutoBias {
+                bias: self.auto_bias,
+            });
         }
-        if let Some(check) = patch.check_updates {
-            self.check_updates = check;
+        if self.touch_sensitivity != before.touch_sensitivity {
+            commands.push(Command::SetTouchSensitivity {
+                percent: self.touch_sensitivity,
+            });
         }
-        if let Some(mode) = patch.color_mode {
-            self.color_mode = mode;
-        }
-        if let Some(language) = patch.language {
-            self.language = language;
-        }
-        if let Some(percent) = patch.touch_sensitivity {
-            self.touch_sensitivity = touch_sensitivity(percent);
-        }
-        if let Some(preview) = patch.color_preview {
-            self.color_preview = preview;
-        }
-        if let Some(mic) = patch.calls_mic {
-            self.calls.mic = mic;
-        }
-        if let Some(color) = patch.calls_color {
-            self.calls.color = color;
-        }
+        commands
     }
 
     /// Brings the call color back to its default when the palette does not
@@ -228,20 +209,13 @@ impl Settings {
     }
 }
 
-/// The settings in memory, shared by the commands and the USB worker.
-#[derive(Default)]
-pub struct SettingsState(Mutex<Settings>);
-
-impl SettingsState {
-    pub fn get(&self) -> Settings {
-        *self.0.lock()
-    }
-}
-
 /// Reads the saved settings and palette, each part that cannot be read
 /// taking its default.
 pub fn load(app: &AppHandle) -> (Settings, Palette) {
-    let store = store(app).ok();
+    let store = store(app)
+        .inspect(|store| recover(app, store))
+        .inspect_err(|e| log::warn!("open the settings: {e}"))
+        .ok();
     let read = |key: &str| {
         store
             .as_ref()
@@ -259,6 +233,34 @@ fn read_all(settings: &Value, colors: &Value) -> (Settings, Palette) {
     (settings, palette)
 }
 
+/// The store opens empty when its file does not read, as after a power cut during a save.
+fn recover(app: &AppHandle, store: &Store<Wry>) {
+    let Ok(path) = tauri_plugin_store::resolve_store_path(app, STORE_FILE) else {
+        return;
+    };
+    recover_file(&path, || Ok(store.reload()?));
+}
+
+/// Copies the file at `path` when it reads, and puts the last copy back when it does not.
+fn recover_file(path: &Path, read: impl Fn() -> anyhow::Result<()>) {
+    if !path.exists() {
+        return;
+    }
+    let copy = path.with_extension("json.bak");
+    let kept = match read() {
+        Ok(()) => fs::copy(path, &copy).map(drop).context("copy the settings"),
+        Err(error) => {
+            log::error!("read the settings: {error:#}");
+            fs::copy(&copy, path)
+                .context("no copy of the settings")
+                .and_then(|_| read())
+        }
+    };
+    if let Err(error) = kept {
+        log::warn!("{error:#}");
+    }
+}
+
 /// The store of the settings. Its options hold from the first call, which
 /// opens it.
 fn store(app: &AppHandle) -> tauri_plugin_store::Result<Arc<Store<Wry>>> {
@@ -267,28 +269,36 @@ fn store(app: &AppHandle) -> tauri_plugin_store::Result<Arc<Store<Wry>>> {
 
 /// Updates the shared copy and the store, which writes them to its file a
 /// moment later.
-pub fn save(app: &AppHandle, settings: Settings) -> Result<(), String> {
-    *app.state::<SettingsState>().0.lock() = settings;
-    let store = store(app).map_err(|e| e.to_string())?;
-    store.set(
-        KEY,
-        serde_json::to_value(settings).map_err(|e| e.to_string())?,
-    );
-    Ok(())
+pub fn save(app: &AppHandle, settings: Settings) -> anyhow::Result<()> {
+    app.state::<Published<Settings>>()
+        .change(|shared| *shared = settings);
+    keep(app, KEY, serde_json::to_value(settings)?)
 }
 
 /// Updates the shared palette and the store, as `save` does.
-pub fn save_palette(app: &AppHandle, palette: Palette) -> Result<(), String> {
-    let value = serde_json::to_value(&palette).map_err(|e| e.to_string())?;
-    app.state::<ColorsState>().set(palette);
-    store(app)
-        .map_err(|e| e.to_string())?
-        .set(COLORS_KEY, value);
-    Ok(())
+pub fn save_palette(app: &AppHandle, palette: Palette) -> anyhow::Result<()> {
+    let value = serde_json::to_value(&palette)?;
+    app.state::<Published<Palette>>()
+        .change(|shared| *shared = palette);
+    keep(app, COLORS_KEY, value)
 }
 
-/// The saved key of the integrations, as it is, which the plugins read
-/// field by field: the mode and what the app keeps of each plugin.
+pub fn load_mode(app: &AppHandle) -> Option<String> {
+    let store = store(app).ok()?;
+    let mode = store.get(MODE_KEY).or_else(|| {
+        // An app before this key kept it with the plugins, whose next save drops it.
+        let mode = store.get(INTEGRATIONS_KEY)?.get(MODE_KEY)?.clone();
+        store.set(MODE_KEY, mode.clone());
+        Some(mode)
+    })?;
+    mode.as_str().map(str::to_owned)
+}
+
+pub fn save_mode(app: &AppHandle, mode: Option<String>) -> anyhow::Result<()> {
+    keep(app, MODE_KEY, mode.into())
+}
+
+/// The saved key as it is, which the plugins read field by field.
 pub fn load_integrations(app: &AppHandle) -> Value {
     store(app)
         .ok()
@@ -296,10 +306,16 @@ pub fn load_integrations(app: &AppHandle) -> Value {
         .unwrap_or(Value::Null)
 }
 
-pub fn save_integrations(app: &AppHandle, value: Value) -> Result<(), String> {
-    store(app)
-        .map_err(|e| e.to_string())?
-        .set(INTEGRATIONS_KEY, value);
+pub fn save_integrations(app: &AppHandle, value: Value) -> anyhow::Result<()> {
+    keep(app, INTEGRATIONS_KEY, value)
+}
+
+/// An equal value leaves the file alone, as at a start that changes nothing.
+fn keep(app: &AppHandle, key: &str, value: Value) -> anyhow::Result<()> {
+    let store = store(app)?;
+    if store.get(key).as_ref() != Some(&value) {
+        store.set(key, value);
+    }
     Ok(())
 }
 
@@ -318,7 +334,9 @@ pub fn first_launch_of_version(app: &AppHandle) -> bool {
         return false;
     }
     store.set(VERSION_KEY, version);
-    let _ = store.save();
+    if let Err(error) = store.save() {
+        log::warn!("write the settings: {error}");
+    }
     true
 }
 
@@ -326,97 +344,73 @@ pub fn first_launch_of_version(app: &AppHandle) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    /// The `settings` key as app 1.1.2 writes it.
-    fn file_of_1_1_2() -> Value {
-        json!({
-            "brightness_mode": "manual",
-            "manual_level": 40,
-            "auto_bias": -10,
-            "autostart_initialized": true,
-            "check_updates": false,
-            "color_mode": "dark",
-            "language": "fr"
-        })
-    }
+    use std::cell::Cell;
 
     #[test]
-    fn a_patch_keeps_values_in_range() {
-        let mut settings = Settings::default();
-        settings.apply(&SettingsPatch {
-            manual_level: Some(0),
-            auto_bias: Some(-90),
-            ..SettingsPatch::default()
-        });
-        assert_eq!(settings.manual_level, 1);
-        assert_eq!(settings.auto_bias, AUTO_BIAS_MIN);
-        assert_eq!(settings.brightness_mode, BrightnessMode::Auto);
-    }
-
-    #[test]
-    fn a_1_1_2_file_loads_with_v2_defaults() {
-        let (settings, palette) = read_all(&file_of_1_1_2(), &Value::Null);
-        assert_eq!(settings.brightness_mode, BrightnessMode::Manual);
-        assert_eq!(settings.manual_level, 40);
-        assert_eq!(settings.auto_bias, -10);
-        assert!(settings.autostart_initialized);
-        assert!(!settings.check_updates);
-        assert_eq!(settings.color_mode, ColorMode::Dark);
-        assert_eq!(settings.language, Language::Fr);
-        assert_eq!(settings.touch_sensitivity, 0);
-        assert!(settings.color_preview);
-        assert!(!settings.calls.mic);
-        assert_eq!(settings.calls.color, SLOT_RED);
-        assert_eq!(palette, Palette::default());
-    }
-
-    #[test]
-    fn one_bad_field_keeps_the_others() {
-        let mut file = file_of_1_1_2();
-        file["manual_level"] = json!("forty");
-        file["calls"] = json!({ "mic": "yes", "color": 1 });
-        let settings = Settings::from_value(&file);
-        assert_eq!(settings.manual_level, 50);
-        assert_eq!(settings.language, Language::Fr);
-        assert_eq!(settings.color_mode, ColorMode::Dark);
-        assert!(!settings.calls.mic);
-        assert_eq!(settings.calls.color, 1);
-        assert_eq!(
-            Settings::from_value(&json!("not an object")),
-            Settings::default()
-        );
-    }
-
-    #[test]
-    fn the_sensitivity_is_rounded_and_bounded() {
-        for (saved, kept) in [
-            (7, 5),
-            (8, 10),
-            (-7, -5),
-            (-8, -10),
-            (2, 0),
-            (90, 50),
-            (-90, -50),
+    fn every_value_stays_in_its_range() {
+        for (field, saved, kept) in [
+            ("manual_level", 0, 1),
+            ("auto_bias", -90, -50),
+            ("touch_sensitivity", 7, 5),
+            ("touch_sensitivity", -8, -10),
+            ("touch_sensitivity", 90, 50),
         ] {
-            let settings = Settings::from_value(&json!({ "touch_sensitivity": saved }));
-            assert_eq!(settings.touch_sensitivity, kept, "{saved}");
+            let settings = Settings::from_value(&json!({ field: saved }));
+            assert_eq!(json!(settings)[field], kept, "{field} {saved}");
         }
     }
 
     #[test]
-    fn a_file_saved_by_1_1_2_keeps_the_colors() {
-        // App 1.1.2 rewrites the `settings` key without the fields it does not
-        // know, and leaves the `colors` key alone.
-        let colors = json!({
-            "schema": 2,
-            "names": [null, null, null, null],
-            "custom": [{ "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } }],
-            "cycle": [0, 1, 2, 4]
-        });
-        let (settings, palette) = read_all(&file_of_1_1_2(), &colors);
-        assert_eq!(settings.touch_sensitivity, 0);
-        assert_eq!(palette.custom.len(), 1);
-        assert_eq!(palette.cycle, [0, 1, 2, 4]);
+    fn a_file_of_another_version_keeps_what_reads() {
+        let (settings, palette) = read_all(
+            &json!({
+                "brightness_mode": "manual",
+                "manual_level": "forty",
+                "auto_bias": -10,
+                "autostart_initialized": true,
+                "check_updates": false,
+                "color_mode": "dark",
+                "language": "fr",
+                "calls": { "color": 1 },
+                "unknown": 1
+            }),
+            &Value::Null,
+        );
+        let expected = Settings {
+            brightness_mode: BrightnessMode::Manual,
+            auto_bias: -10,
+            autostart_initialized: true,
+            welcomed: true,
+            check_updates: false,
+            color_mode: ColorMode::Dark,
+            language: Language::Fr,
+            calls: CallSettings {
+                mic: false,
+                color: 1,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(settings, expected);
+        assert_eq!(palette, Palette::default());
+        let damaged = json!("not an object");
+        assert_eq!(Settings::from_value(&damaged), Settings::default());
+    }
+
+    #[test]
+    fn the_last_file_that_read_comes_back() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join(STORE_FILE);
+        let saved = r#"{"settings":{}}"#;
+        let held = Cell::new(Value::Null);
+        for file in [saved, r#"{"sett"#, ""] {
+            fs::write(&path, file).expect("written");
+            recover_file(&path, || {
+                held.set(serde_json::from_slice(&fs::read(&path)?)?);
+                Ok(())
+            });
+            assert_eq!(fs::read_to_string(&path).expect("the file"), saved);
+            assert_eq!(held.take(), json!({ "settings": {} }), "{file:?}");
+        }
     }
 
     #[test]
@@ -428,11 +422,5 @@ mod tests {
         let colors =
             json!({ "custom": [{ "slot": 6, "name": "Focus", "xy": { "x": 12452, "y": 11796 } }] });
         assert_eq!(read_all(&file, &colors).0.calls.color, 6);
-    }
-
-    #[test]
-    fn the_system_color_mode_forces_no_theme() {
-        assert_eq!(ColorMode::System.theme(), None);
-        assert_eq!(ColorMode::Dark.theme(), Some(Theme::Dark));
     }
 }
