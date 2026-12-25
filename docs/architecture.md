@@ -199,6 +199,9 @@ release of a press that outlived the breaths.
   keep to the cap, each built-in color is the drive of its chromaticity,
   the corners of the gamut light each LED alone, and the touch settings
   behave on the measured board.
+- `pio test -e native_app` runs the application itself, `app.c` and
+  `app_host.c`, on faked hardware (`firmware/test/test_app`): scenarios of
+  [behavior.md](behavior.md), seen from the host, the lid and the LED.
 - The protocol tests check the codec byte for byte against
   `protocol/vectors/v3.json`, the same file the app tests use.
 - `pio check` runs cppcheck on `src/` and the core, in both builds, at every
