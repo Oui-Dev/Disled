@@ -125,7 +125,8 @@ proto_status_t app_alert(uint8_t seq, uint8_t count, uint16_t period_ms)
 
 /* The touch acts on nothing during an alert (task_touch()). An alert ends
  * with the lamp turned off by the host, at a USB suspend, when the self-test
- * takes the LED, and after its last breath. Returns the breath to show now. */
+ * takes the LED, when the host leaves (task_usb()), and after its last
+ * breath. Returns the breath to show now. */
 static uint16_t update_alert(uint32_t now_ms, bool testing)
 {
     if (app.link == USB_LINK_SUSPENDED) {
@@ -223,6 +224,13 @@ static void task_usb(uint32_t now_ms)
         enter_suspend(now_ms);
     } else if (previous == USB_LINK_SUSPENDED) {
         leave_suspend(now_ms);
+    }
+    if (link == USB_LINK_UNCONFIGURED) {
+        /* A suspended host still waits for the result; the next one never asked. */
+        end_alert(PROTO_ALERT_CANCELLED, now_ms);
+        self_test_abort(&app.self_test);
+        app.alert_report = false;
+        app.self_test_report = false;
     }
 }
 

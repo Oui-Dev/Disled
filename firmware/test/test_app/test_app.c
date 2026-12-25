@@ -407,6 +407,32 @@ static void test_a_suspend_stops_everything_and_a_resume_brings_the_lamp_back(vo
     expect_lamp(true, LAMP_COLOR_GREEN);
 }
 
+static void expect_no_end_told(void)
+{
+    TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_ALERT_DONE));
+    TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_SELF_TEST_RESULT));
+}
+
+static void test_an_alert_and_a_self_test_end_with_their_host(void)
+{
+    const uint16_t level = hw.duty[LED_CHANNEL_GREEN];
+    const uint8_t started[] = { PROTO_CMD_ALERT, PROTO_CMD_SELF_TEST };
+    for (size_t i = 0; i < 2u * sizeof started; i++) {
+        expect_ack(COMMAND(started[i / 2u], 3, 0xDC, 0x05));
+        run(500);
+        if (i % 2u == 1u) {
+            change_link(USB_LINK_SUSPENDED); /* the host slept first */
+        }
+        change_link(USB_LINK_UNCONFIGURED);
+        run(500);
+        TEST_ASSERT_EQUAL_UINT16(level, hw.duty[LED_CHANNEL_GREEN]);
+
+        change_link(USB_LINK_CONFIGURED);
+        run(20000);
+        expect_no_end_told(); /* the next host never asked for them */
+    }
+}
+
 static void test_a_lamp_left_alone_warns_then_turns_off_until_a_host_comes(void)
 {
     const uint16_t level = hw.duty[LED_CHANNEL_GREEN];
@@ -450,6 +476,7 @@ int main(void)
     RUN_TEST(test_a_release_around_the_end_of_an_alert_does_nothing);
     RUN_TEST(test_a_self_test_shows_on_a_lamp_turned_off_and_takes_the_touch);
     RUN_TEST(test_a_suspend_stops_everything_and_a_resume_brings_the_lamp_back);
+    RUN_TEST(test_an_alert_and_a_self_test_end_with_their_host);
     RUN_TEST(test_a_lamp_left_alone_warns_then_turns_off_until_a_host_comes);
     return UNITY_END();
 }

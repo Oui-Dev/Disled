@@ -72,7 +72,7 @@ bool self_test_running(const self_test_t *t);
 /* Returns true once, when the test ends; the results are then in `t`. */
 bool self_test_update(self_test_t *t, uint32_t now_ms, const self_test_inputs_t *in);
 
-/* Ends the test early, on USB suspend: no SELF_TEST_COMPLETED in the results. */
+/* Ends the test early: no SELF_TEST_COMPLETED in the results. */
 void self_test_abort(self_test_t *t);
 
 /* The LED drive to show while the test runs. */

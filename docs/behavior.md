@@ -101,7 +101,8 @@ An alert breathes over the lamp color, up from a dim lamp and down from a
 bright one, for the number of breaths and the period the host asks, then
 ends by itself and tells the host. The desktop app always asks for three
 breaths of 1.5 s. The lamp must be on: an alert never waits for it. Turning
-the lamp off, a USB suspend and the self-test end it.
+the lamp off, a USB suspend, the self-test and the departure of the host end
+it.
 
 ## USB states and LED power limits
 
@@ -158,7 +159,8 @@ restores its state and reports the results. A person checks the colors,
 and the touch that ends the test does not change the lamp. During the
 test the touch does nothing, and the lamp refuses the host's changes
 ("busy"). A USB suspend cuts the test short, and the lamp reports it
-when the host wakes up.
+when the host wakes up. The departure of the host ends the test without a
+report.
 
 ## Out of scope
 
