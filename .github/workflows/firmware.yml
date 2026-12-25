@@ -62,10 +62,10 @@ jobs:
       - name: Build debug and release
         run: uv run pio run -e debug -e release
 
-      # The platform picks the compiler per OS and platformio.ini cannot pin
-      # it, so the log shows which one built.
+      # platformio.ini pins the major version of the compiler only, so the log
+      # shows which one built.
       - name: Toolchain version
-        run: ~/.platformio/packages/toolchain-riscv/bin/riscv-wch-elf-gcc --version | head -n 1
+        run: ~/.platformio/packages/toolchain-riscv/bin/riscv32-wch-elf-gcc --version | head -n 1
 
       # Any defect fails the job; without the option, only a failure of
       # cppcheck itself would.
