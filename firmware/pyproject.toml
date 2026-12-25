@@ -14,7 +14,7 @@ description = "Build and check tools of the Disled firmware"
 requires-python = ">=3.14.10"
 dependencies = [
     "platformio==6.2.0",
-    "clang-format==23.1.5",
+    "clang-format==23.1.8",
 ]
 
 [tool.uv]
