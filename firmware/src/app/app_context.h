@@ -13,7 +13,6 @@
 #include <stdint.h>
 
 #include "alert.h"
-#include "auto_off.h"
 #include "brightness.h"
 #include "bsp/bsp_fault.h"
 #include "disled_types.h"
@@ -55,7 +54,6 @@ typedef struct {
     uint8_t alert_done_seq; /* the ALERT_DONE waiting to be sent: seq and reason */
     uint8_t alert_done_reason;
     bool alert_report;
-    auto_off_t auto_off;
     bool touch_report;        /* a short press waits for its TOUCH */
     uint32_t touch_report_ms; /* when task_touch() saw its release */
 } app_context_t;
@@ -92,6 +90,9 @@ bool app_set_touch_cycle(const touch_cycle_t *cycle);
 /* Starts `count` breaths, or replaces the running alert; 0 stops it. No
  * alert while the lamp is off. ALERT_DONE then carries `seq`. */
 proto_status_t app_alert(uint8_t seq, uint8_t count, uint16_t period_ms);
+
+/* The lamp turns itself off after `wait_ms` without a host or a touch. */
+void app_set_auto_off(uint32_t wait_ms);
 
 /* Starts the self-test; its result is reported to the host with `seq`.
  * Never while one runs: the host gets BUSY instead. */

@@ -136,12 +136,3 @@ size_t fmt_vsnprintf(char *out, size_t size, const char *format, va_list args)
     }
     return sink.length;
 }
-
-size_t fmt_snprintf(char *out, size_t size, const char *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    const size_t length = fmt_vsnprintf(out, size, format, args);
-    va_end(args);
-    return length;
-}

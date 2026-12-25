@@ -48,7 +48,7 @@ const touch_config_t app_touch_config = {
 /* Ambient light to brightness, tuned by eye. The lux are those the sensor
  * reads behind its window in the side wall, a small fraction of the light of
  * the room: a dim room reads under 0.01 lx there. The floor of 1.5 % is the
- * level chosen for the night. */
+ * level chosen for the night. Under 0.9 %, a bias of -50 % makes STATE say 0 %. */
 /* clang-format off */
 static const brightness_point_t app_brightness_curve[] = {
     { MLUX(100),   15 },
@@ -83,8 +83,8 @@ const brightness_config_t app_brightness_config = {
  * kept so, and orange mixes them; their app swatches are sRGB colors near
  * them (#00F57A, #FF6F00, #FF001C), the green a little less bluish than the
  * LED, so that it looks as saturated as the others. The warm white is
- * 2700 K (#FFAD59) through the color calibration below, which the native
- * suite test_app_config checks, with the tables of this file. */
+ * 2700 K (#FFAD59) through the color calibration below. test_app_config
+ * checks each drive against its chromaticity, and the tables of this file. */
 /* clang-format off */
 const palette_builtin_t app_builtin_colors[LAMP_COLOR_COUNT] = {
     /* the green LED alone */
@@ -209,14 +209,4 @@ const self_test_config_t app_self_test_config = {
     .wait_permille = 200,
     .touch_idle_min = 1000,
     .touch_idle_max = 3800,
-};
-
-/* Auto-off after 2 h without a host or a touch: a color set on the lid lasts
- * through a long meeting, and a lamp left on a monitor whose laptop went
- * home goes dark early in the evening. The warning is the breath of the
- * app's alerts, ten times over: 15 s to notice it and touch the lid. */
-const auto_off_config_t app_auto_off_config = {
-    .idle_ms = 2u * 60u * 60u * 1000u,
-    .warning_period_ms = APP_ALERT_DEFAULT_PERIOD_MS,
-    .warning_breaths = 10,
 };

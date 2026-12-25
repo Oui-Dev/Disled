@@ -433,31 +433,97 @@ static void test_an_alert_and_a_self_test_end_with_their_host(void)
     }
 }
 
+#define WARNING_MS (APP_AUTO_OFF_BREATHS * APP_ALERT_DEFAULT_PERIOD_MS)
+
+/* The host or the finger left less than half a second ago. */
+static void wait_for_the_warning(void)
+{
+    hw.now_ms += APP_AUTO_OFF_WAIT_MS - 1000u;
+    run(500);
+    TEST_ASSERT_FALSE(alert_running(&app.alert));
+    run(1000);
+    TEST_ASSERT_TRUE(alert_running(&app.alert));
+}
+
 static void test_a_lamp_left_alone_warns_then_turns_off_until_a_host_comes(void)
 {
     const uint16_t level = hw.duty[LED_CHANNEL_GREEN];
     change_link(USB_LINK_UNCONFIGURED);
-    run(1000);
-
-    /* A touch during the breaths keeps the lamp on, and changes nothing. */
-    hw.now_ms += app_auto_off_config.idle_ms;
-    run(750);
+    wait_for_the_warning();
     TEST_ASSERT_NOT_EQUAL_UINT16(level, hw.duty[LED_CHANNEL_GREEN]);
-    press(200);
-    run(15000);
-    TEST_ASSERT_EQUAL_UINT16(level, hw.duty[LED_CHANNEL_GREEN]);
-    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_GREEN, app.lamp.color);
-
-    hw.now_ms += app_auto_off_config.idle_ms;
-    run(14500);
+    run(WARNING_MS - 1000u);
     TEST_ASSERT_TRUE(app.lamp.on);
     run(1000);
     TEST_ASSERT_FALSE(app.lamp.on);
     expect_dark();
 
+    /* A host asleep, or one that has not configured the lamp yet, is not
+     * enough. */
+    change_link(USB_LINK_SUSPENDED);
+    run(1000);
+    change_link(USB_LINK_UNCONFIGURED);
+    run(1000);
+    TEST_ASSERT_FALSE(app.lamp.on);
+
     change_link(USB_LINK_CONFIGURED);
     run(500);
+    expect_no_end_told(); /* no host asked for the warning */
     TEST_ASSERT_EQUAL_UINT16(level, hw.duty[LED_CHANNEL_GREEN]);
+}
+
+static void test_a_touch_during_the_warning_only_starts_the_wait_over(void)
+{
+    const uint16_t level = hw.duty[LED_CHANNEL_GREEN];
+    const uint32_t presses[] = { 200, 2500 };
+    change_link(USB_LINK_UNCONFIGURED);
+    for (size_t i = 0; i < 2u; i++) {
+        wait_for_the_warning();
+        press(presses[i]);
+        TEST_ASSERT_FALSE(alert_running(&app.alert));
+        TEST_ASSERT_TRUE(app.lamp.on);
+        TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_GREEN, app.lamp.color);
+        TEST_ASSERT_EQUAL_UINT16(level, hw.duty[LED_CHANNEL_GREEN]);
+    }
+    press(200); /* then the touch acts again */
+    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_ORANGE, app.lamp.color);
+}
+
+static void test_a_lamp_with_a_host_never_turns_itself_off(void)
+{
+    const usb_link_t links[] = { USB_LINK_CONFIGURED, USB_LINK_SUSPENDED };
+    for (size_t i = 0; i < 2u; i++) {
+        change_link(links[i]);
+        hw.now_ms += 2u * APP_AUTO_OFF_WAIT_MS;
+        run(1000);
+        TEST_ASSERT_FALSE(alert_running(&app.alert));
+    }
+    change_link(USB_LINK_UNCONFIGURED);
+    wait_for_the_warning();
+    change_link(USB_LINK_CONFIGURED);
+    run(WARNING_MS);
+    expect_no_end_told();
+    expect_lamp(true, LAMP_COLOR_GREEN);
+}
+
+static void test_a_lamp_turned_off_by_hand_stays_off_for_a_host(void)
+{
+    /* After an auto-off too, once a long press turned the lamp on and
+     * another one off. */
+    change_link(USB_LINK_UNCONFIGURED);
+    wait_for_the_warning();
+    run(WARNING_MS);
+    TEST_ASSERT_FALSE(app.lamp.on);
+    press(2500);
+    TEST_ASSERT_TRUE(app.lamp.on);
+    press(2500);
+    TEST_ASSERT_FALSE(app.lamp.on);
+
+    hw.now_ms += APP_AUTO_OFF_WAIT_MS;
+    run(1000);
+    TEST_ASSERT_FALSE(alert_running(&app.alert)); /* nothing to warn of */
+    change_link(USB_LINK_CONFIGURED);
+    run(1000);
+    expect_lamp(false, LAMP_COLOR_GREEN);
 }
 
 int main(void)
@@ -478,5 +544,8 @@ int main(void)
     RUN_TEST(test_a_suspend_stops_everything_and_a_resume_brings_the_lamp_back);
     RUN_TEST(test_an_alert_and_a_self_test_end_with_their_host);
     RUN_TEST(test_a_lamp_left_alone_warns_then_turns_off_until_a_host_comes);
+    RUN_TEST(test_a_touch_during_the_warning_only_starts_the_wait_over);
+    RUN_TEST(test_a_lamp_with_a_host_never_turns_itself_off);
+    RUN_TEST(test_a_lamp_turned_off_by_hand_stays_off_for_a_host);
     return UNITY_END();
 }

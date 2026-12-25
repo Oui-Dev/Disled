@@ -25,11 +25,11 @@ call, the app chooses its color.
 | Layer | Path | Depends on | Role |
 |---|---|---|---|
 | Application | `src/app/` | everything below | wiring, scheduling, host protocol, debug commands, tunables |
-| Diagnostics | `src/diag/` | usb, core | logs and line console over CDC (debug builds) |
+| Diagnostics | `src/diag/` | usb, core | line console over CDC (debug builds) |
 | USB | `src/usb/` | bsp, TinyUSB, core | descriptors, link state, HID queues, CDC stream |
 | Drivers | `src/drivers/` | bsp, SDK | LED PWM, TouchKey, I2C, VEML7700 |
 | Board support | `src/bsp/` | SDK | pin map, clocks, time base, watchdog, unique ID, faults |
-| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test, auto-off, scheduler, formatter, assertions |
+| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test, formatter, assertions |
 
 Only `src/bsp/ch32.h` includes the vendor device header. The core never
 includes an SDK header, so it builds natively and runs under Unity in CI.
@@ -39,13 +39,14 @@ includes an SDK header, so it builds natively and runs under Unity in CI.
 ```
 TIM3 CC4 interrupt (1 kHz, fixed PWM phase) ─> TouchKey sample ─> queue
                                                                     │
-main loop ── touch task ─> touch_gate (closed while the lamp breathes) ─> touch_detector
-                             ─> short/long press ─> lamp_fsm: touch cycle, touch mode
-                             ─> finger on the lid ─> auto_off
-          ── ALS task (100 ms) ─> VEML7700 count at one range, every 400 ms
+main loop ── touch task ─> touch_detector
+                             ─> short/long press, but during an alert
+                                     ─> lamp_fsm: touch cycle, touch mode
+                             ─> finger on the lid ─> the auto-off waits again
+          ── ALS task ─> VEML7700 count at one range, every 400 ms
                                      ─> lux ─> brightness
-          ── output task (10 ms) ─> auto_off, palette, color calibration ─> led_output:
-                                     level, fade, alert or warning breath, power cap,
+          ── output task (10 ms) ─> auto-off, palette, color calibration ─> led_output:
+                                     level, fade, alert breath, power cap,
                                      light tables ─> duties in 1/16 tick ─> led_pwm
           ── usb task ─> TinyUSB, link state (unconfigured/configured/suspended)
           ── host task ─> commands, STATE notifications, telemetry, end of an
@@ -59,8 +60,8 @@ TIM3 update interrupt (20 kHz, every PWM period) ─> dithers the duties
 
 ### Concurrency
 
-The firmware runs bare metal, in one cooperative loop driven by a
-table-based scheduler (`lib/disled_core/scheduler`). Interrupt handlers
+The firmware runs bare metal, in one cooperative loop (`app_poll` in
+`src/app/app.c`), whose tasks each run to completion. Interrupt handlers
 keep their work short:
 
 | Interrupt | Work |
@@ -164,7 +165,8 @@ which keeps its hue. The matrix and the tables come from a measured calibration
 ([bringup.md](bringup.md#led-calibration)). An alert (`alert`) moves the
 perceived brightness of the lamp color along a smoothstep, after the fade,
 up from a dim lamp and down from a bright one. The warning of the auto-off
-(`auto_off`) breathes the same way.
+is such an alert, which the application starts by itself and whose last
+breath turns the lamp off.
 
 ### Touch detection
 
@@ -183,13 +185,13 @@ does not pull it down.
 
 The sensitivity correction of the host multiplies the press, release and
 rise thresholds by `(100 − percent) / 100`; a change during a press waits
-for its release. During an alert or the warning of the auto-off,
-`touch_gate` keeps feeding the detector but passes no gesture, nor the
+for its release. During an alert, the warning of the auto-off included, the
+touch task keeps feeding the detector but drops its gestures, and the
 release of a press that outlived the breaths.
 
 ### Testing
 
-- `pio test -e native` runs one Unity suite per core module
+- `pio test -e native` runs one Unity suite per core module but the formatter
   (`firmware/test/test_<module>`), the touch detector on synthetic signals
   (mains hum, drift, objects, finger at power-up, hand resting near the
   lid, sensitivity).
