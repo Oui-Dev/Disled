@@ -14,8 +14,4 @@ mode: string | null,
 /**
  * The state of that integration, none before its first event.
  */
-state: IntegrationState | null, calls: CallStatus, 
-/**
- * The integrations that the menu of the mode offers.
- */
-integrations: Array<Integration>, };
+state: IntegrationState | null, calls: CallStatus, integrations: Array<Integration>, };

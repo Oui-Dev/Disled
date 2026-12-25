@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-//! What the app sets on the lamp beyond the choices of the user: the source
-//! the lamp follows, the user in manual mode or an integration that picks
-//! its color, the call color while the microphone is in use, the alerts of
-//! the plugins, and the lamp handed back to its own behavior when the app
-//! quits.
+//! What the lamp has to show. The first of these wins: the preview of the
+//! editor, the color of the integration it follows, that of a call, the color
+//! of the user. Also the alerts, and the lamp handed back as the app quits.
 //!
 //! A pure core, `Control::step`, decides from what happens to the lamp, in
 //! the windows, in the plugins and on the microphone; the functions around
@@ -15,18 +13,18 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use disled_protocol::{
-    ChangeSource, Command, FIRST_CUSTOM_SLOT, ProtocolError, SLOT_COUNT, SetState, State,
-    TouchMode, Xy,
-};
+use disled_protocol::{ChangeSource, Command, ProtocolError, SetState, State, TouchMode, Xy};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::calls;
-use crate::colors::{DEFAULT_CYCLE, LampColor};
+use crate::colors::{LampColor, PLUGIN_SLOT, PREVIEW_SLOT, Palette};
 use crate::device::DeviceHandle;
-use crate::settings::CallSettings;
+use crate::lamp;
+use crate::plugins::manifest::Icon;
+use crate::published::Published;
+use crate::settings::{self, CallSettings};
 
 pub(crate) const EVENT_CONTROL: &str = "control-changed";
 
@@ -44,7 +42,7 @@ const ALERT: Command = Command::Alert {
 const ALERT_MARGIN: Duration = Duration::from_secs(2);
 /// One alert at most this often for each plugin.
 const ALERT_SPACING: Duration = Duration::from_secs(10);
-/// How long the app waits for the lamp to answer the commands of its exit.
+/// How long the app waits for the lamp to take the commands of its exit.
 const QUIT_WAIT: Duration = Duration::from_millis(200);
 /// The integration the lamp follows changes its color at most this often,
 /// 4 times a second: with the fade of the lamp, the colors flow into each
@@ -53,14 +51,16 @@ const QUIT_WAIT: Duration = Duration::from_millis(200);
 pub(crate) const INTEGRATION_SPACING: Duration = Duration::from_millis(250);
 
 /// An integration the lamp can follow: an approved and enabled plugin that
-/// picks a color.
+/// picks a color, or an outdated one, which waits for its update.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Integration {
     pub id: String,
     pub name: String,
-    /// The Lucide icon of the plugin, such as "terminal".
-    pub icon: String,
+    pub icon: Icon,
+    /// None before its first event.
+    pub state: Option<IntegrationState>,
+    pub problem: Option<Problem>,
 }
 
 /// The state an integration announces, and the color it gives the lamp.
@@ -72,6 +72,25 @@ pub struct IntegrationState {
     pub color: LampColor,
     /// When the state began, seconds since 1970-01-01 UTC.
     pub since: u64,
+}
+
+/// What stops an integration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Problem {
+    /// Made for an earlier Disled.
+    Outdated,
+    PortTaken {
+        port: u16,
+    },
+    NotFound {
+        program: String,
+    },
+    /// It crashed, and starts again after a pause.
+    Stopped,
+    /// It stopped for good, until the user starts it again.
+    Failed,
 }
 
 /// What the call line of the popup reads.
@@ -97,12 +116,10 @@ pub struct ControlStatus {
     /// The state of that integration, none before its first event.
     pub state: Option<IntegrationState>,
     pub calls: CallStatus,
-    /// The integrations that the menu of the mode offers.
     pub integrations: Vec<Integration>,
 }
 
-/// What the user chose for the lamp: off, or on, with a color slot or the
-/// color it keeps.
+/// What the user chose for the lamp. Without a slot, it keeps its color.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, optional_fields))]
 pub struct LampChoice {
@@ -112,37 +129,36 @@ pub struct LampChoice {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
-    /// A version 3 lamp got the connection sequence, with the touch mode and
-    /// the color that `on_connect` gave when it was written.
-    Connected((TouchMode, Option<LampColor>)),
+    /// A version 3 lamp got the settings and the palette.
+    Connected,
     Disconnected,
     /// A STATE of the lamp, a reply or a change.
     State(State),
-    /// The user chose in the popup: off, or on, with a slot in manual mode.
     Choose(LampChoice),
     /// The source the lamp follows: an integration, or none for manual.
     Follow(Option<String>),
+    /// The user removed the plugin of this id.
+    Forget(String),
     /// The integrations on offer, from the plugins.
     Integrations(Vec<Integration>),
-    /// The state of an integration, none when it has none.
-    Announce {
-        id: String,
-        state: Option<IntegrationState>,
-    },
     CallSettings(CallSettings),
     /// A run of the microphone monitor hears a call begin, or end.
     Call {
         run: u64,
         in_call: bool,
     },
-    /// After a deletion, the color the lamp gets back after the call.
-    CallBack(Option<u8>),
+    /// The editor shows a color on the lamp, or closes.
+    Preview(Option<Xy>),
+    /// The color of `slot` was deleted: `first`, that of the cycle, replaces it.
+    ColorLeft {
+        slot: u8,
+        first: u8,
+    },
     /// A plugin asks for an alert.
     Alert {
         plugin: String,
     },
     AlertDone,
-    /// The lamp refused a command that the backend sent on its own.
     Refused {
         command: u8,
         error: ProtocolError,
@@ -151,6 +167,9 @@ pub enum Input {
     SelfTest(bool),
     /// The time that a color of the integration waited for is over.
     Wake,
+    /// The app restarts, for an update of its own.
+    Restart,
+    Quit,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +177,8 @@ enum Effect {
     /// A command for the lamp; `user` when it carries a choice of the user,
     /// whose refusal the windows show.
     Send { command: Command, user: bool },
+    /// The settings and the palette again, as at a connection.
+    SendSettings,
     /// The heartbeat of the integrations mode, on or off.
     Heartbeat(bool),
     /// The microphone monitor starts under the number of its run, or
@@ -165,6 +186,8 @@ enum Effect {
     Monitor(Option<u64>),
     /// `Input::Wake` after this long.
     Wake(Duration),
+    /// The source that the user chose, to save for the next start.
+    Remember(Option<String>),
 }
 
 /// A command that the backend sends on its own.
@@ -175,49 +198,32 @@ fn automatic(command: Command) -> Effect {
     }
 }
 
-/// A color that the backend sets on its own.
-fn color(slot: u8) -> Effect {
-    automatic(Command::SetState(SetState {
-        color: Some(slot),
-        ..SetState::default()
-    }))
+/// Gives the lamp its own behavior back as the app quits.
+fn hand_back(effects: &mut Vec<Effect>) {
+    effects.push(automatic(Command::SetTouchSensitivity { percent: 0 }));
+    effects.extend(Palette::default().commands().into_iter().map(automatic));
 }
 
-/// The commands that set `state`, with `color` if any
-/// (`LampColor::commands`).
-fn with_color(state: SetState, color: Option<LampColor>) -> Vec<Command> {
-    match color {
-        Some(color) => color.commands(state),
-        None => vec![Command::SetState(state)],
-    }
-}
+/// The preview slot emptied, once the lamp left it.
+const PREVIEW_OVER: Command = Command::SetColor {
+    slot: PREVIEW_SLOT,
+    xy: Xy::NONE,
+};
 
-/// A touch mode that the backend sets on its own, with `color` if any.
-fn touch(mode: TouchMode, color: Option<LampColor>) -> Vec<Effect> {
-    let state = SetState {
-        touch_mode: Some(mode),
-        ..SetState::default()
-    };
-    with_color(state, color)
-        .into_iter()
-        .map(automatic)
-        .collect()
-}
-
-/// A call that the app follows: in manual mode, with a lamp.
+/// The lamp as the user left it, by a click or a touch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Call {
-    /// The color the lamp had when the call began, which it gets back.
-    back: u8,
-    /// Until the user chooses a color during the call.
-    imposed: bool,
+struct Own {
+    on: bool,
+    slot: u8,
 }
 
 #[derive(Debug, Default)]
 struct Control {
+    /// The integration that the user chose, kept while its plugin is away.
+    chosen: Option<String>,
+    /// The one the lamp follows, the chosen one while it is on offer.
     mode: Option<String>,
     integrations: Vec<Integration>,
-    states: HashMap<String, IntegrationState>,
     /// The color that the integration the lamp follows last gave it, and
     /// when.
     integration_shown: Option<(LampColor, Instant)>,
@@ -228,6 +234,9 @@ struct Control {
     connected: bool,
     /// Its last STATE.
     state: Option<State>,
+    /// None until the first STATE of a connection.
+    own: Option<Own>,
+    preview: Option<Xy>,
     calls: CallSettings,
     /// This system can tell a call from the microphone.
     calls_available: bool,
@@ -237,199 +246,159 @@ struct Control {
     runs: u64,
     /// The monitor that runs hears a call.
     in_call: bool,
-    call: Option<Call>,
+    /// The call color holds the lamp, until the user chooses another.
+    imposed: bool,
     /// When the alert under way began.
     alert: Option<Instant>,
     last_alerts: HashMap<String, Instant>,
     self_test: bool,
-    /// The self-test refused a command of the backend.
     refused_in_test: bool,
 }
 
 impl Control {
-    fn new(calls: CallSettings, calls_available: bool) -> Self {
+    fn new(calls: CallSettings, calls_available: bool, chosen: Option<String>) -> Self {
         Self {
             calls,
             calls_available,
+            chosen,
             ..Self::default()
         }
     }
 
     fn status(&self) -> ControlStatus {
-        let imposed = self.call.filter(|call| call.imposed);
         ControlStatus {
             mode: self.mode.clone(),
             state: self.integration_state().cloned(),
             calls: CallStatus {
                 available: self.calls_available,
-                in_call: self.call.is_some(),
-                imposed: imposed.is_some(),
-                back: imposed.map(|call| call.back),
+                in_call: self.in_call && self.own.is_some(),
+                imposed: self.imposed,
+                back: self.own.filter(|_| self.imposed).map(|own| own.slot),
             },
             integrations: self.integrations.clone(),
         }
     }
 
+    fn offered(&self, id: &str) -> Option<&Integration> {
+        self.integrations.iter().find(|known| known.id == id)
+    }
+
     fn integration_state(&self) -> Option<&IntegrationState> {
-        self.states.get(self.mode.as_ref()?)
+        self.offered(self.mode.as_ref()?)?.state.as_ref()
     }
 
-    /// The color of the state of the integration the lamp follows.
-    fn integration_color(&self) -> Option<LampColor> {
-        self.integration_state().map(|state| state.color)
-    }
-
-    /// While the call color shows: the color the lamp gets back after it.
-    fn call_back(&self) -> Option<u8> {
-        self.call.filter(|call| call.imposed).map(|call| call.back)
-    }
-
-    /// The touch mode and the color that end the connection sequence. A
-    /// call does not outlive the connection: the monitor hears it again.
-    fn on_connect(&self) -> (TouchMode, Option<LampColor>) {
+    /// The color the lamp has to show under the preview of the editor.
+    fn wanted(&self) -> Option<LampColor> {
+        let own = self.own.map(|own| LampColor::Slot(own.slot));
         match self.mode {
-            Some(_) => (TouchMode::PowerOnly, self.integration_color()),
-            None => (TouchMode::Normal, None),
+            Some(_) => self.integration_shown.map(|(color, _)| color).or(own),
+            None if self.imposed => Some(LampColor::Slot(self.calls.color)),
+            None => own,
         }
     }
 
-    /// What the app sets on the lamp, sent again after a self-test that
-    /// refused it.
-    fn imposed(&self) -> Vec<Effect> {
-        let (mode, _) = self.on_connect();
-        let color = self
-            .integration_shown
-            .map(|(color, _)| color)
-            .or(self.call_back().map(|_| LampColor::Slot(self.calls.color)));
-        touch(mode, color)
+    /// The commands that set `state` with the color the lamp has to show.
+    fn show(&self, state: SetState) -> Vec<Effect> {
+        let commands = match (self.preview, self.wanted()) {
+            (Some(xy), _) => vec![
+                Command::SetColor {
+                    slot: PREVIEW_SLOT,
+                    xy,
+                },
+                Command::SetState(SetState {
+                    color: Some(PREVIEW_SLOT),
+                    ..state
+                }),
+            ],
+            (None, Some(color)) => color.commands(state),
+            (None, None) => vec![Command::SetState(state)],
+        };
+        commands.into_iter().map(automatic).collect()
     }
 
-    /// The commands that hand the lamp back to its own behavior when the
-    /// app quits, the heartbeat off first: normal touch after an
-    /// integration, then no sensitivity correction, the default touch cycle
-    /// and no custom color.
-    fn quit(&self) -> Vec<Effect> {
-        let mut effects = Vec::new();
-        if !self.connected {
-            return effects;
+    /// Shows a color that changed, or leaves it to the end of the preview.
+    fn refresh(&self, effects: &mut Vec<Effect>) {
+        if self.preview.is_none() {
+            effects.extend(self.show(SetState::default()));
         }
-        if self.mode.is_some() {
-            effects.push(Effect::Heartbeat(false));
-            effects.extend(touch(TouchMode::Normal, None));
-        }
-        effects.push(automatic(Command::SetTouchSensitivity { percent: 0 }));
-        effects.push(automatic(Command::SetTouchCycle {
-            slots: DEFAULT_CYCLE.to_vec(),
-        }));
-        effects.extend(
-            (FIRST_CUSTOM_SLOT..SLOT_COUNT)
-                .map(|slot| automatic(Command::SetColor { slot, xy: Xy::NONE })),
-        );
-        effects
+    }
+
+    /// The touch mode and the color of the source the lamp follows.
+    fn impose(&self) -> Vec<Effect> {
+        let touch_mode = match self.mode {
+            Some(_) => TouchMode::PowerOnly,
+            None => TouchMode::Normal,
+        };
+        self.show(SetState {
+            touch_mode: Some(touch_mode),
+            ..SetState::default()
+        })
+    }
+
+    fn forget_lamp(&mut self) {
+        self.connected = false;
+        self.state = None;
+        self.own = None;
+        self.preview = None;
+        self.imposed = false;
+        self.integration_shown = None;
+        self.integration_pending = None;
+        self.alert = None;
+        self.self_test = false;
+        self.refused_in_test = false;
     }
 
     fn step(&mut self, now: Instant, input: Input) -> Vec<Effect> {
         let mut effects = Vec::new();
         match input {
-            Input::Connected(sent) => {
+            Input::Connected => {
+                self.forget_lamp();
                 self.connected = true;
-                self.state = None;
-                self.call = None;
-                self.integration_pending = None;
-                // What changed while the connection sequence was written
-                // goes now.
-                let (mode, color) = self.on_connect();
-                if (mode, color) != sent {
-                    effects.extend(touch(mode, color));
-                }
-                self.integration_shown = color.map(|color| (color, now));
+                self.integration_shown = self.integration_state().map(|state| (state.color, now));
+                effects.extend(self.impose());
                 if self.mode.is_some() {
                     effects.push(Effect::Heartbeat(true));
                 }
             }
-            Input::Disconnected => {
-                self.connected = false;
-                self.state = None;
-                self.call = None;
-                self.integration_shown = None;
-                self.integration_pending = None;
-                self.alert = None;
-                self.self_test = false;
-                self.refused_in_test = false;
-            }
-            Input::State(state) => {
-                // A touch shows as a change that the touch made: a reply
-                // repeats the number and the source of the last change.
-                let touched = self
-                    .state
-                    .as_ref()
-                    .is_some_and(|previous| previous.state_seq != state.state_seq)
-                    && state.source == ChangeSource::Touch;
-                if touched && let Some(call) = &mut self.call {
-                    call.imposed = false;
-                }
-                self.state = Some(state);
-                // A call heard before the lamp told its state.
-                self.start_call(&mut effects);
-            }
+            Input::Disconnected => self.forget_lamp(),
+            Input::State(state) => self.hear(state, &mut effects),
             Input::Choose(LampChoice { on, slot }) => {
-                // A choice during a call keeps the hand until its end.
-                if let Some(call) = &mut self.call {
-                    call.imposed = false;
+                if let Some(own) = &mut self.own {
+                    own.on = on;
+                    own.slot = slot.unwrap_or(own.slot);
                 }
-                // The card of an integration turns the lamp on with the color
-                // it shows: one that waits keeps its turn.
-                let color = match self.mode {
-                    Some(_) => self.integration_shown.map(|(color, _)| color),
-                    None => slot.map(LampColor::Slot),
+                let previewed = slot.is_some() && self.preview.take().is_some();
+                // The power alone is no choice of a color.
+                if slot.is_some() {
+                    self.imposed = false;
+                    self.choose_source(None, now, &mut effects);
                 }
-                .filter(|_| on);
-                let state = SetState {
-                    on: Some(on),
-                    ..SetState::default()
-                };
-                // The state carries the choice of the user.
-                effects.extend(
-                    with_color(state, color)
-                        .into_iter()
-                        .map(|command| Effect::Send {
-                            user: matches!(command, Command::SetState(_)),
-                            command,
-                        }),
-                );
+                effects.push(Effect::Send {
+                    command: Command::SetState(SetState {
+                        on: Some(on),
+                        color: slot,
+                        ..SetState::default()
+                    }),
+                    user: true,
+                });
+                if previewed {
+                    effects.push(automatic(PREVIEW_OVER));
+                }
             }
-            Input::Follow(mode) => {
-                let offered = mode
-                    .as_ref()
-                    .is_none_or(|id| self.integrations.iter().any(|known| &known.id == id));
-                if mode != self.mode && offered {
-                    self.follow(mode, now, &mut effects);
+            Input::Follow(chosen) => self.choose_source(chosen, now, &mut effects),
+            Input::Forget(id) => {
+                if self.chosen.as_ref() == Some(&id) {
+                    self.choose_source(None, now, &mut effects);
                 }
             }
             Input::Integrations(integrations) => {
-                self.states
-                    .retain(|id, _| integrations.iter().any(|known| &known.id == id));
                 self.integrations = integrations;
-                // A plugin turned off, removed or unreadable leaves the lamp
-                // to the user.
-                let gone = self
-                    .mode
-                    .as_ref()
-                    .is_some_and(|id| !self.integrations.iter().any(|known| &known.id == id));
-                if gone {
-                    self.follow(None, now, &mut effects);
-                }
-            }
-            Input::Announce { id, state } => {
-                let color = state.as_ref().map(|state| state.color);
-                match state {
-                    Some(state) => self.states.insert(id.clone(), state),
-                    None => self.states.remove(&id),
-                };
+                self.settle(now, &mut effects);
                 // The color follows the state, the power never. Without a
                 // state, the lamp keeps the color it has.
-                let followed = self.connected && self.mode.as_ref() == Some(&id);
-                if let Some(color) = color.filter(|_| followed) {
+                if self.connected
+                    && let Some(color) = self.integration_state().map(|state| state.color)
+                {
                     self.show_integration(now, color, &mut effects);
                 }
             }
@@ -442,10 +411,8 @@ impl Control {
                 let before = std::mem::replace(&mut self.calls, calls);
                 if !calls.mic {
                     self.end_call(&mut effects);
-                } else if calls.color != before.color && self.call_back().is_some() {
-                    effects.push(color(calls.color));
-                } else {
-                    self.start_call(&mut effects);
+                } else if self.imposed && calls.color != before.color {
+                    self.refresh(&mut effects);
                 }
             }
             // A run stopped since may still have spoken.
@@ -458,9 +425,41 @@ impl Control {
                 }
             }
             Input::Call { .. } => {}
-            Input::CallBack(back) => {
-                if let (Some(call), Some(back)) = (&mut self.call, back) {
-                    call.back = back;
+            Input::Preview(Some(xy)) => {
+                if self.preview.is_some() {
+                    self.preview = Some(xy);
+                    effects.push(automatic(Command::SetColor {
+                        slot: PREVIEW_SLOT,
+                        xy,
+                    }));
+                } else if self.own.is_some() {
+                    self.preview = Some(xy);
+                    effects.extend(self.show(SetState {
+                        on: Some(true),
+                        ..SetState::default()
+                    }));
+                }
+            }
+            Input::Preview(None) => {
+                if self.preview.take().is_some() {
+                    effects.extend(self.show(SetState {
+                        on: self.own.map(|own| own.on),
+                        ..SetState::default()
+                    }));
+                    effects.push(automatic(PREVIEW_OVER));
+                }
+            }
+            Input::ColorLeft { slot, first } => {
+                if let Some(own) = self.own.as_mut().filter(|own| own.slot == slot) {
+                    own.slot = first;
+                }
+                let left = LampColor::Slot(slot);
+                if self
+                    .integration_shown
+                    .take_if(|(color, _)| *color == left)
+                    .is_some()
+                {
+                    self.refresh(&mut effects);
                 }
             }
             Input::Alert { plugin } => {
@@ -493,16 +492,82 @@ impl Control {
             }
             Input::SelfTest(running) => {
                 self.self_test = running;
-                if !running && std::mem::take(&mut self.refused_in_test) && self.connected {
-                    effects.extend(self.imposed());
+                if std::mem::take(&mut self.refused_in_test) && !running && self.connected {
+                    effects.push(Effect::SendSettings);
+                    effects.extend(self.impose());
+                    effects.push(automatic(Command::SetState(SetState {
+                        on: self.own.map(|own| own.on),
+                        ..SetState::default()
+                    })));
                 }
-                if running {
-                    self.refused_in_test = false;
+            }
+            leaving @ (Input::Restart | Input::Quit) => {
+                if self.connected {
+                    self.give_back(&mut effects);
+                    if leaving == Input::Quit {
+                        hand_back(&mut effects);
+                    }
                 }
+                self.forget_lamp();
             }
         }
         self.watch(&mut effects);
         effects
+    }
+
+    fn hear(&mut self, state: State, effects: &mut Vec<Effect>) {
+        let previous = self.state.replace(state.clone());
+        // A touch shows as a change that the touch made: a reply
+        // repeats the number and the source of the last change.
+        let touched = state.source == ChangeSource::Touch
+            && previous
+                .as_ref()
+                .is_some_and(|last| last.state_seq != state.state_seq);
+        // A short touch chooses a color, a long one the power only.
+        if touched && previous.is_some_and(|last| last.color != state.color) {
+            self.imposed = false;
+            if self.preview.take().is_some() {
+                effects.push(automatic(PREVIEW_OVER));
+            }
+        }
+        // The slots of the plugins and of the preview are nobody's choice.
+        let chosen = state.color < PLUGIN_SLOT;
+        if let Some(own) = &mut self.own {
+            if touched || !(self.preview.is_some() || self.self_test) {
+                own.on = state.on;
+            }
+            let held =
+                self.mode.is_some() || self.imposed || self.preview.is_some() || self.self_test;
+            if chosen && !held {
+                own.slot = state.color;
+            }
+        } else if chosen {
+            self.own = Some(Own {
+                on: state.on,
+                slot: state.color,
+            });
+            // A call heard before the lamp told its state.
+            if self.in_call {
+                self.start_call(effects);
+            }
+        }
+    }
+
+    /// Gives the color of the user back as the app leaves: an app that starts
+    /// again takes the color of the lamp for that of the user.
+    fn give_back(&mut self, effects: &mut Vec<Effect>) {
+        let followed = self.mode.take().is_some();
+        let previewed = self.preview.take().is_some();
+        if followed {
+            effects.push(Effect::Heartbeat(false));
+        }
+        if std::mem::take(&mut self.imposed) || followed || previewed {
+            effects.extend(self.show(SetState {
+                on: self.own.filter(|_| previewed).map(|own| own.on),
+                touch_mode: Some(TouchMode::Normal),
+                ..SetState::default()
+            }));
+        }
     }
 
     /// The microphone monitor runs only while it serves: the switch on, a
@@ -542,210 +607,151 @@ impl Control {
                 self.integration_pending = Some(color);
             }
             _ => {
-                effects.extend(
-                    color
-                        .commands(SetState::default())
-                        .into_iter()
-                        .map(automatic),
-                );
                 self.integration_shown = Some((color, now));
                 self.integration_pending = None;
+                self.refresh(effects);
             }
         }
     }
 
-    /// Changes the source the lamp follows. An integration takes the touch
-    /// to power only and the color of its state, and the call is forgotten.
-    /// Back to manual, the heartbeat stops before the touch goes back to
-    /// normal, so that none follows, and a call under way starts afresh.
+    fn choose_source(&mut self, chosen: Option<String>, now: Instant, effects: &mut Vec<Effect>) {
+        if chosen != self.chosen {
+            self.chosen = chosen;
+            effects.push(Effect::Remember(self.chosen.clone()));
+        }
+        self.settle(now, effects);
+    }
+
+    /// Follows the chosen integration while its plugin is on offer.
+    fn settle(&mut self, now: Instant, effects: &mut Vec<Effect>) {
+        let next = self.chosen.clone().filter(|id| self.offered(id).is_some());
+        if next != self.mode {
+            self.follow(next, now, effects);
+        }
+    }
+
+    /// Changes the source the lamp follows. Back to manual, the heartbeat
+    /// stops before the touch goes back to normal, so that none follows.
     fn follow(&mut self, mode: Option<String>, now: Instant, effects: &mut Vec<Effect>) {
         let was_manual = self.mode.is_none();
         self.mode = mode;
-        self.integration_shown = None;
+        self.imposed = false;
+        self.integration_shown = self.integration_state().map(|state| (state.color, now));
         self.integration_pending = None;
-        if self.mode.is_some() {
-            self.call = None;
-            if self.connected {
-                let color = self.integration_color();
-                effects.extend(touch(TouchMode::PowerOnly, color));
-                self.integration_shown = color.map(|color| (color, now));
-                if was_manual {
-                    effects.push(Effect::Heartbeat(true));
-                }
-            }
-        } else if self.connected {
+        if !self.connected {
+            return;
+        }
+        if self.mode.is_none() {
             effects.push(Effect::Heartbeat(false));
-            effects.extend(touch(TouchMode::Normal, None));
-            self.start_call(effects);
+        }
+        effects.extend(self.impose());
+        if was_manual {
+            effects.push(Effect::Heartbeat(true));
         }
     }
 
-    /// A call begins, in manual mode with the microphone on: the lamp keeps
-    /// its color for after, and takes the call color, lit or not.
+    /// A call takes the lamp, lit or not, once the lamp told its own color.
     fn start_call(&mut self, effects: &mut Vec<Effect>) {
-        let wanted = self.in_call
-            && self.calls.mic
-            && self.calls_available
-            && self.mode.is_none()
-            && self.call.is_none()
-            && self.connected;
-        let Some(state) = self.state.as_ref().filter(|_| wanted) else {
-            return;
-        };
-        self.call = Some(Call {
-            back: state.color,
-            imposed: true,
-        });
-        effects.push(color(self.calls.color));
+        if self.own.is_some() {
+            self.imposed = true;
+            self.refresh(effects);
+        }
     }
 
     /// The call ends: the lamp gets its color back, unless the user chose
     /// another during the call.
     fn end_call(&mut self, effects: &mut Vec<Effect>) {
-        if let Some(back) = self
-            .call
-            .take()
-            .filter(|call| call.imposed)
-            .map(|call| call.back)
-            && self.connected
-        {
-            effects.push(color(back));
+        if std::mem::take(&mut self.imposed) {
+            self.refresh(effects);
         }
     }
 }
 
-/// The control of the app, its status as the windows last heard it, and
-/// the microphone monitor that it runs.
-pub struct ControlState {
-    core: Mutex<Control>,
-    shown: Mutex<ControlStatus>,
-    /// What keeps the monitor running: it stops once this is dropped.
-    monitor: Mutex<Option<Sender<()>>>,
-}
+/// The core, and the sender whose drop stops the monitor.
+pub struct ControlState(Mutex<(Control, Option<Sender<()>>)>);
 
 impl ControlState {
-    pub fn new(calls: CallSettings, calls_available: bool) -> Self {
-        let core = Control::new(calls, calls_available);
-        let shown = core.status();
-        Self {
-            core: Mutex::new(core),
-            shown: Mutex::new(shown),
-            monitor: Mutex::new(None),
-        }
+    pub fn new(calls: CallSettings, calls_available: bool, chosen: Option<String>) -> Self {
+        Self(Mutex::new((
+            Control::new(calls, calls_available, chosen),
+            None,
+        )))
     }
 
     pub fn status(&self) -> ControlStatus {
-        self.core.lock().status()
-    }
-
-    pub fn on_connect(&self) -> (TouchMode, Option<LampColor>) {
-        self.core.lock().on_connect()
-    }
-
-    pub fn call_back(&self) -> Option<u8> {
-        self.core.lock().call_back()
-    }
-
-    pub fn integration_color(&self) -> Option<LampColor> {
-        self.core.lock().integration_color()
+        self.0.lock().0.status()
     }
 }
 
-/// Feeds the core, carries out its decisions and tells the windows of a new
-/// status. Fails when the lamp refuses to take a choice of the user.
-pub fn input(app: &AppHandle, input: Input) -> Result<(), String> {
+/// Feeds the core, carries out its decisions and publishes its status, all
+/// under its lock: the commands leave in the order of the decisions.
+pub fn input(app: &AppHandle, input: Input) {
     let control = app.state::<ControlState>();
-    let (effects, status) = {
-        let mut core = control.core.lock();
-        let effects = core.step(Instant::now(), input);
-        // Under the lock of the core, so that the monitors start and stop in
-        // its order.
-        for effect in &effects {
-            if let Effect::Monitor(run) = effect {
-                *control.monitor.lock() = run.map(|run| calls::follow(app.clone(), run));
-            }
-        }
-        (effects, core.status())
-    };
-    let result = carry_out(app, effects);
-    let changed = {
-        let mut shown = control.shown.lock();
-        let changed = *shown != status;
-        if changed {
-            shown.clone_from(&status);
-        }
-        changed
-    };
-    if changed {
-        let _ = app.emit(EVENT_CONTROL, status);
-        // The plugins that read the lamp also read the integration it follows.
-        crate::plugins::lamp_changed(app);
+    let (core, monitor) = &mut *control.0.lock();
+    for effect in core.step(Instant::now(), input) {
+        carry_out(app, monitor, effect);
     }
-    result
+    app.state::<Published<ControlStatus>>()
+        .change(|status| *status = core.status());
 }
 
-/// Sends the commands, the first refusal of a choice of the user kept.
-/// Before the lamp worker runs, at the start of the app, there is nothing
-/// to send to.
-fn carry_out(app: &AppHandle, effects: Vec<Effect>) -> Result<(), String> {
-    let Some(device) = app.try_state::<DeviceHandle>() else {
-        return Ok(());
-    };
-    let mut result = Ok(());
-    for effect in effects {
-        match effect {
-            Effect::Send {
-                command,
-                user: true,
-            } => {
-                if let Err(error) = device.send(command) {
-                    result = result.and(Err(error));
-                }
+fn carry_out(app: &AppHandle, monitor: &mut Option<Sender<()>>, effect: Effect) {
+    let device = app.state::<DeviceHandle>();
+    match effect {
+        Effect::Send {
+            command,
+            user: true,
+        } => device.send(command),
+        Effect::Send {
+            command,
+            user: false,
+        } => device.send_automatic(command),
+        Effect::SendSettings => lamp::send_settings(app),
+        Effect::Heartbeat(on) => device.heartbeat(on),
+        Effect::Monitor(run) => {
+            *monitor = run.map(|run| calls::follow(app.clone(), run));
+        }
+        Effect::Wake(after) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(after).await;
+                input(&app, Input::Wake);
+            });
+        }
+        Effect::Remember(chosen) => {
+            if let Err(error) = settings::save_mode(app, chosen) {
+                log::warn!("save the plugin to follow: {error:#}");
             }
-            Effect::Send {
-                command,
-                user: false,
-            } => {
-                let _ = device.send_automatic(command);
-            }
-            Effect::Heartbeat(on) => device.heartbeat(on),
-            Effect::Wake(after) => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(after).await;
-                    let _ = input(&app, Input::Wake);
-                });
-            }
-            // Done by `input`, under the lock of the core.
-            Effect::Monitor(_) => {}
         }
     }
-    result
 }
 
-/// Hands the lamp back to its own behavior when the app quits, as the
-/// colors page promises (`colors.library.appOnly`), and waits a moment for
-/// its replies. Every way out but the restart of an update goes through
-/// here.
-pub fn release(app: &AppHandle) {
-    let effects = app.state::<ControlState>().core.lock().quit();
-    if effects.is_empty() {
-        return;
-    }
-    let _ = carry_out(app, effects);
-    if let Some(device) = app.try_state::<DeviceHandle>() {
-        device.flush(QUIT_WAIT);
-    }
+/// Gives the lamp back as the app ends, and waits a moment for it. An app that
+/// restarts leaves its settings and its palette, which it sends again.
+pub fn release(app: &AppHandle, restarting: bool) {
+    let leaving = if restarting {
+        Input::Restart
+    } else {
+        Input::Quit
+    };
+    input(app, leaving);
+    app.state::<DeviceHandle>().flush(QUIT_WAIT);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::colors::PLUGIN_SLOT;
+    use ChangeSource::{AutoBrightness, Boot, Host, Touch};
     use disled_protocol::{BrightnessMode, SLOT_GREEN, SLOT_ORANGE, SLOT_RED, UsbLink};
 
-    fn lamp(on: bool, color: u8, state_seq: u16, source: ChangeSource) -> State {
-        State {
+    const VIOLET: Xy = Xy { x: 16384, y: 7864 };
+    const FOLLOWED: CallSettings = CallSettings {
+        mic: true,
+        color: SLOT_RED,
+    };
+
+    fn state(on: bool, color: u8, state_seq: u16, source: ChangeSource) -> Input {
+        Input::State(State {
             state_seq,
             on,
             color,
@@ -756,25 +762,16 @@ mod tests {
             source,
             touch_mode: TouchMode::Normal,
             xy: Xy::NONE,
-        }
+        })
     }
-
-    /// The microphone followed.
-    const FOLLOWED: CallSettings = CallSettings {
-        mic: true,
-        color: SLOT_RED,
-    };
 
     /// A version 3 lamp, lit in green, the microphone followed, on a system
     /// that hears calls.
     fn control() -> (Control, Instant) {
-        let mut control = Control::new(FOLLOWED, true);
+        let mut control = Control::new(FOLLOWED, true, None);
         let now = Instant::now();
-        control.step(now, Input::Connected(control.on_connect()));
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_GREEN, 1, ChangeSource::Boot)),
-        );
+        control.step(now, Input::Connected);
+        control.step(now, state(true, SLOT_GREEN, 1, Boot));
         (control, now)
     }
 
@@ -786,347 +783,254 @@ mod tests {
         }
     }
 
+    fn choose(on: bool, slot: Option<u8>) -> Input {
+        Input::Choose(LampChoice { on, slot })
+    }
+
+    fn offer(color: Option<LampColor>) -> Input {
+        Input::Integrations(vec![Integration {
+            id: "claude-code".into(),
+            name: "Claude Code".into(),
+            icon: Icon::Terminal,
+            state: color.map(|color| IntegrationState {
+                label: "Claude travaille".into(),
+                color,
+                since: 1_793_000_000,
+            }),
+            problem: None,
+        }])
+    }
+
+    fn announce(slot: u8) -> Input {
+        offer(Some(LampColor::Slot(slot)))
+    }
+
+    fn follow() -> Input {
+        Input::Follow(Some("claude-code".into()))
+    }
+
     /// The control above, following an integration in state "working",
     /// orange.
     fn following() -> (Control, Instant) {
         let (mut control, now) = control();
-        control.step(
-            now,
-            Input::Integrations(vec![Integration {
-                id: "claude-code".into(),
-                name: "Claude Code".into(),
-                icon: "terminal".into(),
-            }]),
-        );
-        control.step(
-            now,
-            Input::Announce {
-                id: "claude-code".into(),
-                state: Some(IntegrationState {
-                    label: "Claude travaille".into(),
-                    color: LampColor::Slot(SLOT_ORANGE),
-                    since: 1_793_000_000,
-                }),
-            },
-        );
-        control.step(now, Input::Follow(Some("claude-code".into())));
+        control.step(now, announce(SLOT_ORANGE));
+        control.step(now, follow());
         (control, now)
+    }
+
+    fn set(state: SetState) -> Effect {
+        automatic(Command::SetState(state))
+    }
+
+    fn color(slot: u8) -> Effect {
+        set(SetState {
+            color: Some(slot),
+            ..SetState::default()
+        })
+    }
+
+    fn power_and_color(on: bool, slot: u8) -> Effect {
+        set(SetState {
+            on: Some(on),
+            color: Some(slot),
+            ..SetState::default()
+        })
+    }
+
+    fn touch(mode: TouchMode, color: Option<u8>) -> Effect {
+        set(SetState {
+            color,
+            touch_mode: Some(mode),
+            ..SetState::default()
+        })
+    }
+
+    fn slot_color(slot: u8, xy: Xy) -> Effect {
+        automatic(Command::SetColor { slot, xy })
     }
 
     #[test]
     fn a_call_shows_its_color_then_gives_the_lamp_back() {
-        let (mut control, now) = control();
-        assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
-        let calls = control.status().calls;
-        assert!(calls.in_call && calls.imposed);
-        assert_eq!(calls.back, Some(SLOT_GREEN));
-        assert_eq!(
-            control.step(now, heard(&control, false)),
-            [color(SLOT_GREEN)]
-        );
-        assert_eq!(control.status().calls.back, None);
-    }
-
-    #[test]
-    fn a_choice_during_a_call_keeps_the_hand() {
-        let (mut control, now) = control();
-        control.step(now, heard(&control, true));
-        let effects = control.step(
-            now,
-            Input::Choose(LampChoice {
-                on: true,
-                slot: Some(SLOT_ORANGE),
-            }),
-        );
-        assert_eq!(
-            effects,
-            [Effect::Send {
-                command: Command::SetState(SetState {
-                    on: Some(true),
-                    color: Some(SLOT_ORANGE),
-                    ..SetState::default()
-                }),
-                user: true,
-            }]
-        );
-        assert!(!control.status().calls.imposed);
-        assert_eq!(control.step(now, heard(&control, false)), []);
-
-        // A touch, too: a change whose number moved, made by the touch.
-        control.step(now, heard(&control, true));
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_RED, 2, ChangeSource::Host)),
-        );
-        assert!(control.status().calls.imposed);
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_GREEN, 3, ChangeSource::Touch)),
-        );
-        assert!(!control.status().calls.imposed);
-        assert_eq!(control.step(now, heard(&control, false)), []);
-    }
-
-    #[test]
-    fn a_reply_that_repeats_a_touch_is_no_touch() {
-        let (mut control, now) = control();
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_GREEN, 2, ChangeSource::Touch)),
-        );
-        control.step(now, heard(&control, true));
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_RED, 2, ChangeSource::Touch)),
-        );
-        assert!(control.status().calls.imposed);
-    }
-
-    #[test]
-    fn a_lamp_off_stays_off_during_a_call() {
-        let (mut control, now) = control();
-        control.step(
-            now,
-            Input::State(lamp(false, SLOT_GREEN, 2, ChangeSource::Touch)),
-        );
-        // The color alone: lit again during the call, the lamp shows it.
-        assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
-    }
-
-    #[test]
-    fn the_microphone_turned_off_ends_the_call() {
-        let (mut control, now) = control();
-        control.step(now, heard(&control, true));
-        let effects = control.step(
-            now,
-            Input::CallSettings(CallSettings {
-                mic: false,
-                color: SLOT_RED,
-            }),
-        );
-        assert_eq!(effects, [color(SLOT_GREEN), Effect::Monitor(None)]);
-        assert!(!control.status().calls.in_call);
-        // And with it off, a call changes nothing.
-        let late = Input::Call {
-            run: 1,
-            in_call: true,
-        };
-        assert_eq!(control.step(now, late), []);
-    }
-
-    #[test]
-    fn a_new_call_color_shows_at_once() {
-        let (mut control, now) = control();
-        control.step(now, heard(&control, true));
-        let effects = control.step(
-            now,
-            Input::CallSettings(CallSettings {
-                mic: true,
-                color: SLOT_ORANGE,
-            }),
-        );
-        assert_eq!(effects, [color(SLOT_ORANGE)]);
-    }
-
-    #[test]
-    fn a_deleted_color_comes_back_as_its_replacement() {
-        let (mut control, now) = control();
-        control.step(now, heard(&control, true));
-        assert_eq!(control.call_back(), Some(SLOT_GREEN));
-        control.step(now, Input::CallBack(Some(SLOT_ORANGE)));
-        assert_eq!(
-            control.step(now, heard(&control, false)),
-            [color(SLOT_ORANGE)]
-        );
-    }
-
-    #[test]
-    fn an_integration_takes_the_color_and_the_call_is_forgotten() {
-        let (mut control, now) = control();
-        control.step(now, heard(&control, true));
-        control.step(
-            now,
-            Input::Integrations(vec![Integration {
-                id: "claude-code".into(),
-                name: "Claude Code".into(),
-                icon: "terminal".into(),
-            }]),
-        );
-        control.step(
-            now,
-            Input::Announce {
-                id: "claude-code".into(),
-                state: Some(IntegrationState {
-                    label: "Claude travaille".into(),
-                    color: LampColor::Slot(SLOT_ORANGE),
-                    since: 0,
-                }),
-            },
-        );
-        let effects = control.step(now, Input::Follow(Some("claude-code".into())));
-        assert_eq!(
-            effects,
-            [
-                touch(TouchMode::PowerOnly, Some(LampColor::Slot(SLOT_ORANGE))),
-                vec![Effect::Heartbeat(true), Effect::Monitor(None)]
-            ]
-            .concat()
-        );
-        let status = control.status();
-        assert_eq!(status.mode.as_deref(), Some("claude-code"));
-        assert!(!status.calls.in_call);
-        // The end of the forgotten call gives nothing back.
-        let end = Input::Call {
-            run: 1,
-            in_call: false,
-        };
-        assert_eq!(control.step(now, end), []);
-    }
-
-    #[test]
-    fn back_to_manual_stops_the_heartbeat_first() {
-        let (mut control, now) = following();
-        assert_eq!(
-            control.step(now, Input::Follow(None)),
-            [
-                vec![Effect::Heartbeat(false)],
-                touch(TouchMode::Normal, None),
-                vec![Effect::Monitor(Some(2))]
-            ]
-            .concat()
-        );
-        assert_eq!(control.status().mode, None);
-    }
-
-    #[test]
-    fn back_to_manual_a_capture_starts_a_new_call() {
-        let (mut control, now) = following();
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_ORANGE, 2, ChangeSource::Host)),
-        );
-        control.step(now, Input::Follow(None));
-        // The monitor, stopped with the integration, hears the capture again.
-        assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
-        assert_eq!(control.status().calls.back, Some(SLOT_ORANGE));
-    }
-
-    #[test]
-    fn the_monitor_runs_only_while_it_serves() {
-        let now = Instant::now();
-        let mut control = Control::new(FOLLOWED, true);
-        assert_eq!(
-            control.step(now, Input::Connected(control.on_connect())),
-            [Effect::Monitor(Some(1))]
-        );
-        let switch = |mic| {
-            Input::CallSettings(CallSettings {
-                mic,
-                color: SLOT_RED,
-            })
-        };
-        assert_eq!(control.step(now, switch(false)), [Effect::Monitor(None)]);
-        assert_eq!(control.step(now, switch(true)), [Effect::Monitor(Some(2))]);
-        // The same settings heard again change nothing.
-        assert_eq!(control.step(now, switch(true)), []);
-        assert_eq!(
-            control.step(now, Input::Disconnected),
-            [Effect::Monitor(None)]
-        );
-        assert_eq!(
-            control.step(now, Input::Connected(control.on_connect())),
-            [Effect::Monitor(Some(3))]
-        );
-        // The switch off, or a system that tells no call: no monitor at all.
-        for mut control in [
-            Control::new(CallSettings::default(), true),
-            Control::new(FOLLOWED, false),
-        ] {
+        // The color alone: a lamp that is off stays off.
+        for on in [true, false] {
+            let (mut control, now) = control();
+            control.step(now, state(on, SLOT_ORANGE, 2, Touch));
+            assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
+            assert_eq!(control.status().calls.back, Some(SLOT_ORANGE));
             assert_eq!(
-                control.step(now, Input::Connected(control.on_connect())),
-                []
+                control.step(now, heard(&control, false)),
+                [color(SLOT_ORANGE)]
             );
         }
     }
 
     #[test]
-    fn a_call_heard_by_a_stopped_run_changes_nothing() {
-        let (mut control, now) = control();
-        let switch = |mic| {
-            Input::CallSettings(CallSettings {
-                mic,
-                color: SLOT_RED,
-            })
-        };
-        control.step(now, switch(false));
-        control.step(now, switch(true));
-        let late = Input::Call {
-            run: 1,
-            in_call: true,
-        };
-        assert_eq!(control.step(now, late), []);
-        assert!(!control.status().calls.in_call);
-        assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
+    fn a_color_chosen_during_a_call_keeps_the_hand_the_power_does_not() {
+        for (input, given_back) in [
+            (choose(true, Some(SLOT_ORANGE)), vec![]),
+            (state(true, SLOT_GREEN, 3, Touch), vec![]),
+            (choose(false, None), vec![color(SLOT_GREEN)]),
+            (state(false, SLOT_RED, 3, Touch), vec![color(SLOT_GREEN)]),
+        ] {
+            let (mut control, now) = control();
+            control.step(now, state(true, SLOT_GREEN, 2, Touch));
+            control.step(now, heard(&control, true));
+            // A reply that repeats the last touch is no touch.
+            control.step(now, state(true, SLOT_RED, 2, Touch));
+            control.step(now, input.clone());
+            let end = control.step(now, heard(&control, false));
+            assert_eq!(end, given_back, "{input:?}");
+        }
     }
 
     #[test]
-    fn an_unplugged_lamp_forgets_the_call() {
+    fn a_call_follows_its_settings_at_once() {
+        let settings = |mic, color| Input::CallSettings(CallSettings { mic, color });
         let (mut control, now) = control();
         control.step(now, heard(&control, true));
+        assert_eq!(
+            control.step(now, settings(true, SLOT_ORANGE)),
+            [color(SLOT_ORANGE)]
+        );
+        assert_eq!(
+            control.step(now, settings(false, SLOT_ORANGE)),
+            [color(SLOT_GREEN), Effect::Monitor(None)]
+        );
+    }
+
+    #[test]
+    fn the_monitor_runs_only_while_it_serves() {
+        let switch = |mic| Input::CallSettings(CallSettings { mic, ..FOLLOWED });
+        let (mut control, now) = control();
+        assert_eq!(control.step(now, switch(false)), [Effect::Monitor(None)]);
+        assert_eq!(control.step(now, switch(true)), [Effect::Monitor(Some(2))]);
+        assert_eq!(control.step(now, switch(true)), []);
+        let stopped_run = Input::Call {
+            run: 1,
+            in_call: true,
+        };
+        assert_eq!(control.step(now, stopped_run), []);
         assert_eq!(
             control.step(now, Input::Disconnected),
             [Effect::Monitor(None)]
         );
-        assert!(!control.status().calls.in_call);
-        // Back with its color of start-up, which the call gives back.
-        control.step(now, Input::Connected(control.on_connect()));
-        control.step(
-            now,
-            Input::State(lamp(true, SLOT_ORANGE, 1, ChangeSource::Boot)),
-        );
-        assert_eq!(control.step(now, heard(&control, true)), [color(SLOT_RED)]);
-        assert_eq!(control.status().calls.back, Some(SLOT_ORANGE));
+        for mut control in [
+            Control::new(CallSettings::default(), true, None),
+            Control::new(FOLLOWED, false, None),
+        ] {
+            control.step(now, Input::Connected);
+            assert_eq!(control.monitor, None);
+        }
     }
 
-    /// The state of "claude-code", with this color.
-    fn announce(color: LampColor) -> Input {
-        Input::Announce {
-            id: "claude-code".into(),
-            state: Some(IntegrationState {
-                label: "Claude attend votre réponse".into(),
-                color,
-                since: 1_793_000_100,
-            }),
-        }
+    #[test]
+    fn a_lamp_plugged_in_again_starts_afresh() {
+        let (mut control, now) = control();
+        control.step(now, heard(&control, true));
+        control.step(now, Input::Disconnected);
+        assert_eq!(
+            control.step(now, Input::Connected),
+            [touch(TouchMode::Normal, None), Effect::Monitor(Some(2))]
+        );
+        assert_eq!(control.step(now, state(true, SLOT_ORANGE, 1, Boot)), []);
+        control.step(now, heard(&control, true));
+        assert_eq!(control.status().calls.back, Some(SLOT_ORANGE));
+
+        let (mut control, now) = following();
+        control.step(now, Input::Disconnected);
+        assert_eq!(
+            control.step(now, Input::Connected),
+            [
+                touch(TouchMode::PowerOnly, Some(SLOT_ORANGE)),
+                Effect::Heartbeat(true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_deleted_color_leaves_the_lamp() {
+        let deleted = || Input::ColorLeft {
+            slot: 4,
+            first: SLOT_ORANGE,
+        };
+        let (mut control, now) = control();
+        control.step(now, choose(true, Some(4)));
+        control.step(now, heard(&control, true));
+        assert_eq!(control.step(now, deleted()), []);
+        assert_eq!(
+            control.step(now, heard(&control, false)),
+            [color(SLOT_ORANGE)]
+        );
+
+        control.step(now, announce(4));
+        control.step(now, follow());
+        assert_eq!(control.step(now, deleted()), [color(SLOT_ORANGE)]);
+    }
+
+    #[test]
+    fn an_integration_takes_the_lamp_from_a_call_then_gives_it_back() {
+        let (mut control, now) = control();
+        control.step(now, heard(&control, true));
+        control.step(now, announce(SLOT_ORANGE));
+        assert_eq!(
+            control.step(now, follow()),
+            [
+                Effect::Remember(Some("claude-code".into())),
+                touch(TouchMode::PowerOnly, Some(SLOT_ORANGE)),
+                Effect::Heartbeat(true),
+                Effect::Monitor(None)
+            ]
+        );
+        control.step(now, state(true, SLOT_ORANGE, 2, Host));
+        assert_eq!(
+            control.step(now, Input::Follow(None)),
+            [
+                Effect::Remember(None),
+                Effect::Heartbeat(false),
+                touch(TouchMode::Normal, Some(SLOT_GREEN)),
+                Effect::Monitor(Some(2))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_color_chosen_leaves_the_integration_the_power_does_not() {
+        let (mut control, now) = following();
+        control.step(now, choose(false, None));
+        assert!(control.status().mode.is_some());
+        let red = SetState {
+            on: Some(true),
+            color: Some(SLOT_RED),
+            ..SetState::default()
+        };
+        // The lamp never passes through the former color of the user.
+        assert_eq!(
+            control.step(now, choose(true, Some(SLOT_RED))),
+            [
+                Effect::Remember(None),
+                Effect::Heartbeat(false),
+                touch(TouchMode::Normal, Some(SLOT_RED)),
+                Effect::Send {
+                    command: Command::SetState(red),
+                    user: true,
+                },
+                Effect::Monitor(Some(2))
+            ]
+        );
     }
 
     #[test]
     fn a_new_state_changes_the_color_never_the_power() {
         let (mut control, now) = following();
         let now = now + INTEGRATION_SPACING;
-        let mut state = IntegrationState {
-            label: "Claude attend votre réponse".into(),
-            color: LampColor::Slot(SLOT_RED),
-            since: 1_793_000_100,
-        };
-        let announce = |state: &IntegrationState| Input::Announce {
-            id: "claude-code".into(),
-            state: Some(state.clone()),
-        };
-        assert_eq!(control.step(now, announce(&state)), [color(SLOT_RED)]);
-        // The same color under another label sends nothing.
-        state.label = "Claude a fini".into();
-        assert_eq!(control.step(now, announce(&state)), []);
+        let own_color = || offer(Some(LampColor::Xy(VIOLET)));
         assert_eq!(
-            control.status().state.map(|state| state.label).as_deref(),
-            Some("Claude a fini")
+            control.step(now, own_color()),
+            [slot_color(PLUGIN_SLOT, VIOLET), color(PLUGIN_SLOT)]
         );
+        assert_eq!(control.step(now, own_color()), []);
         // Without a state, the lamp keeps its color.
-        let none = Input::Announce {
-            id: "claude-code".into(),
-            state: None,
-        };
-        assert_eq!(control.step(now, none), []);
+        assert_eq!(control.step(now, offer(None)), []);
     }
 
     #[test]
@@ -1136,202 +1040,138 @@ mod tests {
         let at = |ms| now + Duration::from_millis(ms);
         // Red comes too soon: it waits for the end of the 250 ms.
         assert_eq!(
-            control.step(at(100), announce(LampColor::Slot(SLOT_RED))),
+            control.step(at(100), announce(SLOT_RED)),
             [Effect::Wake(Duration::from_millis(150))]
         );
         // Green takes its place, without another wait.
-        assert_eq!(
-            control.step(at(200), announce(LampColor::Slot(SLOT_GREEN))),
-            []
-        );
+        assert_eq!(control.step(at(200), announce(SLOT_GREEN)), []);
         assert_eq!(control.step(at(250), Input::Wake), [color(SLOT_GREEN)]);
         // Back to the color shown, nothing waits any more.
-        control.step(at(300), announce(LampColor::Slot(SLOT_RED)));
-        assert_eq!(
-            control.step(at(310), announce(LampColor::Slot(SLOT_GREEN))),
-            []
-        );
+        control.step(at(300), announce(SLOT_RED));
+        assert_eq!(control.step(at(310), announce(SLOT_GREEN)), []);
         assert_eq!(control.step(at(500), Input::Wake), []);
         // Spaced enough, a color shows at once.
-        assert_eq!(
-            control.step(at(510), announce(LampColor::Slot(SLOT_RED))),
-            [color(SLOT_RED)]
-        );
+        assert_eq!(control.step(at(510), announce(SLOT_RED)), [color(SLOT_RED)]);
+        // One that waits drops with the integration.
+        control.step(at(520), announce(SLOT_GREEN));
+        control.step(at(530), Input::Follow(None));
+        assert_eq!(control.step(at(800), Input::Wake), []);
     }
 
     #[test]
-    fn a_color_of_the_plugin_itself_goes_to_its_slot() {
-        let (mut control, now) = following();
-        let cyan = Xy { x: 13107, y: 21627 };
-        assert_eq!(
-            control.step(now + INTEGRATION_SPACING, announce(LampColor::Xy(cyan))),
-            [
-                automatic(Command::SetColor {
-                    slot: PLUGIN_SLOT,
-                    xy: cyan
-                }),
-                color(PLUGIN_SLOT)
-            ]
-        );
-        assert_eq!(
-            control.on_connect(),
-            (TouchMode::PowerOnly, Some(LampColor::Xy(cyan)))
-        );
+    fn the_chosen_integration_is_followed_while_it_is_on_offer() {
+        let mut control = Control::new(FOLLOWED, true, Some("claude-code".into()));
+        let now = Instant::now();
+        control.step(now, Input::Connected);
+        for (input, followed) in [
+            (Input::Forget("timer".into()), false),
+            (announce(SLOT_ORANGE), true),
+            (Input::Integrations(Vec::new()), false),
+            (announce(SLOT_ORANGE), true),
+            (Input::Forget("claude-code".into()), false),
+            (announce(SLOT_ORANGE), false),
+        ] {
+            control.step(now, input.clone());
+            assert_eq!(control.status().mode.is_some(), followed, "{input:?}");
+        }
     }
 
     #[test]
-    fn a_color_that_waits_drops_with_the_integration() {
-        let (mut control, now) = following();
-        control.step(now, announce(LampColor::Slot(SLOT_RED)));
-        control.step(now, Input::Follow(None));
-        assert_eq!(control.step(now + INTEGRATION_SPACING, Input::Wake), []);
-    }
-
-    #[test]
-    fn the_card_turns_the_lamp_on_with_the_color_of_the_state() {
-        let (mut control, now) = following();
-        let effects = control.step(
-            now,
-            Input::Choose(LampChoice {
-                on: true,
-                slot: None,
-            }),
-        );
-        assert_eq!(
-            effects,
-            [Effect::Send {
-                command: Command::SetState(SetState {
-                    on: Some(true),
-                    color: Some(SLOT_ORANGE),
-                    ..SetState::default()
-                }),
-                user: true,
-            }]
-        );
-    }
-
-    #[test]
-    fn the_lamp_goes_back_to_manual_when_its_integration_leaves() {
-        let (mut control, now) = following();
-        assert_eq!(
-            control.step(now, Input::Integrations(Vec::new())),
-            [
-                vec![Effect::Heartbeat(false)],
-                touch(TouchMode::Normal, None),
-                vec![Effect::Monitor(Some(2))]
-            ]
-            .concat()
-        );
-        assert_eq!(control.status().mode, None);
-        // An integration that is not on offer cannot be followed.
-        assert_eq!(
-            control.step(now, Input::Follow(Some("claude-code".into()))),
-            []
-        );
-    }
-
-    #[test]
-    fn a_reconnected_lamp_follows_the_integration_again() {
-        let (mut control, now) = following();
-        control.step(now, Input::Disconnected);
-        assert_eq!(
-            control.on_connect(),
-            (TouchMode::PowerOnly, Some(LampColor::Slot(SLOT_ORANGE)))
-        );
-        assert_eq!(
-            control.step(now, Input::Connected(control.on_connect())),
-            [Effect::Heartbeat(true)]
-        );
-        let (control, _) = self::control();
-        assert_eq!(control.on_connect(), (TouchMode::Normal, None));
-    }
-
-    #[test]
-    fn an_alert_needs_a_lit_lamp_and_no_self_test() {
-        let alert = || Input::Alert {
-            plugin: "claude-code".into(),
-        };
-        let sent = automatic(ALERT);
+    fn the_editor_holds_the_lamp_until_it_closes() {
+        let violet = || slot_color(PREVIEW_SLOT, VIOLET);
         let (mut control, now) = control();
-        control.step(
-            now,
-            Input::State(lamp(false, SLOT_GREEN, 2, ChangeSource::Touch)),
+        control.step(now, choose(false, None));
+        assert_eq!(
+            control.step(now, Input::Preview(Some(VIOLET))),
+            [violet(), power_and_color(true, PREVIEW_SLOT)]
         );
-        assert_eq!(control.step(now, alert()), []);
-
-        let (mut control, now) = self::control();
-        control.step(now, Input::SelfTest(true));
-        assert_eq!(control.step(now, alert()), []);
-        control.step(now, Input::SelfTest(false));
-        assert_eq!(control.step(now, alert()), [sent]);
-
-        let mut control = Control::default();
-        assert_eq!(control.step(now, alert()), [], "no lamp");
+        control.step(now, state(true, PREVIEW_SLOT, 2, Host));
+        assert_eq!(control.step(now, Input::Preview(Some(VIOLET))), [violet()]);
+        assert_eq!(control.step(now, heard(&control, true)), []);
+        assert_eq!(
+            control.step(now, Input::Preview(None)),
+            [power_and_color(false, SLOT_RED), automatic(PREVIEW_OVER)]
+        );
     }
 
     #[test]
-    fn one_alert_at_a_time_and_one_every_10_s_for_each_plugin() {
+    fn a_color_chosen_under_the_editor_ends_its_preview_the_power_does_not() {
+        let over = || automatic(PREVIEW_OVER);
+        for (input, left) in [
+            (choose(true, Some(SLOT_ORANGE)), vec![]),
+            (state(true, SLOT_ORANGE, 3, Touch), vec![]),
+            (
+                state(false, PREVIEW_SLOT, 3, Touch),
+                vec![power_and_color(false, SLOT_GREEN), over()],
+            ),
+        ] {
+            let (mut control, now) = control();
+            control.step(now, Input::Preview(Some(VIOLET)));
+            control.step(now, state(true, PREVIEW_SLOT, 2, Host));
+            let effects = control.step(now, input.clone());
+            assert_eq!(effects.contains(&over()), left.is_empty(), "{input:?}");
+            assert_eq!(control.step(now, Input::Preview(None)), left, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn one_alert_at_a_time_on_a_lit_lamp_and_every_10_s_for_each_plugin() {
         let alert = |plugin: &str| Input::Alert {
             plugin: plugin.into(),
         };
+        let refused = Input::Refused {
+            command: ALERT.code(),
+            error: ProtocolError::LampOff,
+        };
         let (mut control, now) = control();
-        assert_eq!(control.step(now, alert("a")).len(), 1);
-        // During the alert, no other one, nor a restart of its breath.
-        assert_eq!(control.step(now, alert("b")), []);
-        control.step(now, Input::AlertDone);
-        assert_eq!(control.step(now, alert("b")).len(), 1);
-        control.step(now, Input::AlertDone);
-        let later = now + Duration::from_secs(9);
-        assert_eq!(control.step(later, alert("a")), []);
-        let later = now + Duration::from_secs(10);
-        assert_eq!(control.step(later, alert("a")).len(), 1);
-        // An alert whose end never came is over after its breaths.
-        let after = later + Duration::from_millis(6_499);
-        assert_eq!(control.step(after, alert("c")), []);
-        let after = later + Duration::from_millis(6_500);
-        assert_eq!(control.step(after, alert("c")).len(), 1);
-    }
-
-    #[test]
-    fn a_refused_alert_is_over() {
-        let (mut control, now) = control();
-        control.step(now, Input::Alert { plugin: "a".into() });
-        control.step(
-            now,
-            Input::Refused {
-                command: ALERT.code(),
-                error: ProtocolError::LampOff,
-            },
-        );
-        let effects = control.step(now, Input::Alert { plugin: "b".into() });
-        assert_eq!(effects.len(), 1);
+        for (ms, input, sent) in [
+            (0, state(false, SLOT_GREEN, 2, Touch), false),
+            (0, alert("a"), false),
+            (0, state(true, SLOT_GREEN, 3, Touch), false),
+            (0, Input::SelfTest(true), false),
+            (0, alert("a"), false),
+            (0, Input::SelfTest(false), false),
+            (0, alert("a"), true),
+            (0, alert("b"), false),
+            (0, Input::AlertDone, false),
+            (0, alert("b"), true),
+            (0, refused, false),
+            (0, alert("c"), true),
+            (0, Input::AlertDone, false),
+            (9_999, alert("a"), false),
+            (10_000, alert("a"), true),
+            // An alert whose end never came is over after its breaths.
+            (16_499, alert("b"), false),
+            (16_500, alert("b"), true),
+        ] {
+            let effects = control.step(now + Duration::from_millis(ms), input.clone());
+            assert_eq!(!effects.is_empty(), sent, "{input:?} at {ms} ms");
+        }
     }
 
     #[test]
     fn a_self_test_that_refused_the_state_gets_it_again() {
-        let (mut control, now) = following();
-        let cyan = Xy { x: 13107, y: 21627 };
+        let (mut control, now) = control();
+        control.step(now, heard(&control, true));
         control.step(now, Input::SelfTest(true));
-        control.step(now + INTEGRATION_SPACING, announce(LampColor::Xy(cyan)));
-        control.step(
-            now,
-            Input::Refused {
-                command: Command::SetState(SetState::default()).code(),
-                error: ProtocolError::Busy,
-            },
-        );
+        control.step(now, heard(&control, false));
+        control.step(now, choose(false, None));
+        let refused = Input::Refused {
+            command: Command::SetState(SetState::default()).code(),
+            error: ProtocolError::Busy,
+        };
+        control.step(now, refused);
+        // The lamp still shows the call, which is not the color of the user.
+        control.step(now, state(true, SLOT_RED, 2, AutoBrightness));
         assert_eq!(
             control.step(now, Input::SelfTest(false)),
             [
-                automatic(Command::SetColor {
-                    slot: PLUGIN_SLOT,
-                    xy: cyan
-                }),
-                automatic(Command::SetState(SetState {
-                    touch_mode: Some(TouchMode::PowerOnly),
-                    color: Some(PLUGIN_SLOT),
+                Effect::SendSettings,
+                touch(TouchMode::Normal, Some(SLOT_GREEN)),
+                set(SetState {
+                    on: Some(false),
                     ..SetState::default()
-                }))
+                })
             ]
         );
         // Nothing was refused this time.
@@ -1341,33 +1181,32 @@ mod tests {
 
     #[test]
     fn quitting_hands_the_lamp_back_to_its_own_behavior() {
-        let none = |slot| automatic(Command::SetColor { slot, xy: Xy::NONE });
-        let (control, _) = following();
-        let effects = control.quit();
-        assert_eq!(effects.len(), 16, "the heartbeat, then 15 reports");
-        assert_eq!(effects[0], Effect::Heartbeat(false));
-        assert_eq!(effects[1..2], touch(TouchMode::Normal, None));
-        assert_eq!(
-            effects[2],
-            automatic(Command::SetTouchSensitivity { percent: 0 })
-        );
-        assert_eq!(
-            effects[3],
+        let (mut control, now) = following();
+        let mut handed_back = vec![
+            Effect::Heartbeat(false),
+            touch(TouchMode::Normal, Some(SLOT_GREEN)),
+            automatic(Command::SetTouchSensitivity { percent: 0 }),
             automatic(Command::SetTouchCycle {
-                slots: vec![0, 1, 2]
-            })
-        );
-        assert_eq!(effects[4..], (4..16).map(none).collect::<Vec<_>>());
+                slots: vec![0, 1, 2],
+            }),
+        ];
+        handed_back.extend((4..16).map(|slot| slot_color(slot, Xy::NONE)));
+        assert_eq!(control.step(now, Input::Quit), handed_back);
+        // The last word of a program comes too late.
+        let later = now + INTEGRATION_SPACING;
+        assert_eq!(control.step(later, announce(SLOT_RED)), []);
+    }
 
-        // In manual mode, the touch is normal already.
-        let (control, _) = self::control();
-        let effects = control.quit();
-        assert_eq!(effects.len(), 14);
+    #[test]
+    fn a_restart_gives_the_color_of_the_user_back_and_no_more() {
+        let (mut control, now) = control();
+        control.step(now, heard(&control, true));
         assert_eq!(
-            effects[0],
-            automatic(Command::SetTouchSensitivity { percent: 0 })
+            control.step(now, Input::Restart),
+            [
+                touch(TouchMode::Normal, Some(SLOT_GREEN)),
+                Effect::Monitor(None)
+            ]
         );
-        // Without a version 3 lamp, nothing to hand back.
-        assert_eq!(Control::default().quit(), []);
     }
 }

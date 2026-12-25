@@ -7,11 +7,9 @@
 //! the system shows: it never opens a stream, so it hears nothing. Only the
 //! log gets the process that records, to find what the lamp took for a call.
 //!
-//! The monitor runs only while the control wants it: the "Microphone in
-//! use" switch on, in manual mode, with a version 3 lamp. It reads every
-//! second on a thread of its own, `disled-mic`, and a debounce turns the
-//! readings into calls: 2 s of capture to begin one, 5 s without to end it.
-//! A microphone that cannot be read is not in use.
+//! The monitor reads every second on a thread of its own, `disled-mic`, while
+//! the control wants it, and a debounce turns the readings into calls. A
+//! microphone that cannot be read is not in use.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -87,7 +85,7 @@ pub fn follow(app: AppHandle, run: u64) -> Sender<()> {
                     if let Some(process) = process {
                         log::info!("a call begins: process {process} records");
                     }
-                    let _ = control::input(&app, Input::Call { run, in_call });
+                    control::input(&app, Input::Call { run, in_call });
                 }
                 if stopped.recv_timeout(POLL) != Err(RecvTimeoutError::Timeout) {
                     return;

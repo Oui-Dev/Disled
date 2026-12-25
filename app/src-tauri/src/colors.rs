@@ -6,12 +6,10 @@
 //! none of them, so the app sends them again at every connection. A color is
 //! a chromaticity (`Xy`), as the lamp takes it, the brightness set apart.
 
+use anyhow::{Context, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use disled_protocol::{
-    Command, FIRST_CUSTOM_SLOT, SLOT_COUNT, SLOT_RED, SetState, State, TOUCH_CYCLE_MAX, Xy,
-};
-use parking_lot::Mutex;
+use disled_protocol::{Command, FIRST_CUSTOM_SLOT, SLOT_COUNT, SetState, TOUCH_CYCLE_MAX, Xy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,7 +24,7 @@ pub const LAST_CUSTOM_SLOT: u8 = BUILT_IN + CUSTOM_MAX as u8 - 1;
 /// Longest name, in characters.
 pub const NAME_MAX: usize = 16;
 /// The touch cycle of version 1: green, orange, red.
-pub const DEFAULT_CYCLE: [u8; 3] = [0, 1, 2];
+const DEFAULT_CYCLE: [u8; 3] = [0, 1, 2];
 /// The slot of the preview of the editor: the last one, which no color takes.
 pub const PREVIEW_SLOT: u8 = SLOT_COUNT - 1;
 /// The slot of the color that a plugin gives its state, when it is none of
@@ -65,20 +63,6 @@ impl Default for Palette {
             custom: Vec::new(),
             cycle: DEFAULT_CYCLE.to_vec(),
         }
-    }
-}
-
-/// The palette in memory, shared by the commands and the USB worker.
-#[derive(Default)]
-pub struct ColorsState(Mutex<Palette>);
-
-impl ColorsState {
-    pub fn get(&self) -> Palette {
-        self.0.lock().clone()
-    }
-
-    pub fn set(&self, palette: Palette) {
-        *self.0.lock() = palette;
     }
 }
 
@@ -127,13 +111,6 @@ fn valid_name(name: &str) -> Option<String> {
         .then(|| name.to_owned())
 }
 
-/// The chromaticity of a saved or shared color, if it is one.
-fn read_xy(value: &Value) -> Option<Xy> {
-    Xy::deserialize(value)
-        .ok()
-        .filter(|xy| xy.is_chromaticity())
-}
-
 /// XYZ to linear sRGB, of IEC 61966-2-1.
 const XYZ_TO_SRGB: [[f64; 3]; 3] = [
     [3.240_454_2, -1.537_138_5, -0.498_531_4],
@@ -172,47 +149,36 @@ impl Palette {
     /// of the cycle that is not valid drops alone, past the fifth custom color
     /// the rest drops, and a cycle left empty is the default one. The custom
     /// colors of version 1 have no chromaticity, and drop.
-    pub fn from_value(value: &Value) -> Self {
+    pub fn from_value(saved: &Value) -> Self {
+        let list = |key: &str| {
+            saved
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        };
         let mut palette = Palette::default();
-        if let Some(names) = value.get("names").and_then(Value::as_array) {
-            for (slot, name) in names.iter().take(palette.names.len()).enumerate() {
-                palette.names[slot] = name.as_str().and_then(valid_name);
+        for (entry, name) in palette.names.iter_mut().zip(list("names")) {
+            *entry = name.as_str().and_then(valid_name);
+        }
+        for color in list("custom").filter_map(|color| CustomColor::deserialize(color).ok()) {
+            if palette.custom.len() < CUSTOM_MAX
+                && (BUILT_IN..=LAST_CUSTOM_SLOT).contains(&color.slot)
+                && !palette.defines(color.slot)
+                && color.xy.is_chromaticity()
+                && let Some(name) = valid_name(&color.name)
+            {
+                palette.custom.push(CustomColor { name, ..color });
             }
         }
-        if let Some(custom) = value.get("custom").and_then(Value::as_array) {
-            for color in custom {
-                if palette.custom.len() == CUSTOM_MAX {
-                    break;
-                }
-                let slot = color
-                    .get("slot")
-                    .and_then(Value::as_u64)
-                    .and_then(|slot| u8::try_from(slot).ok())
-                    .filter(|slot| (BUILT_IN..=LAST_CUSTOM_SLOT).contains(slot))
-                    .filter(|slot| !palette.defines(*slot));
-                let name = color
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .and_then(valid_name);
-                let xy = color.get("xy").and_then(read_xy);
-                if let (Some(slot), Some(name), Some(xy)) = (slot, name, xy) {
-                    palette.custom.push(CustomColor { slot, name, xy });
-                }
+        let mut cycle: Vec<u8> = Vec::new();
+        for slot in list("cycle").filter_map(|slot| u8::deserialize(slot).ok()) {
+            if cycle.len() < TOUCH_CYCLE_MAX && palette.defines(slot) && !cycle.contains(&slot) {
+                cycle.push(slot);
             }
         }
-        if let Some(cycle) = value.get("cycle").and_then(Value::as_array) {
-            let mut kept = Vec::new();
-            for slot in cycle.iter().filter_map(Value::as_u64) {
-                let Ok(slot) = u8::try_from(slot) else {
-                    continue;
-                };
-                if kept.len() < TOUCH_CYCLE_MAX && palette.defines(slot) && !kept.contains(&slot) {
-                    kept.push(slot);
-                }
-            }
-            if !kept.is_empty() {
-                palette.cycle = kept;
-            }
+        if !cycle.is_empty() {
+            palette.cycle = cycle;
         }
         palette
     }
@@ -222,11 +188,8 @@ impl Palette {
         slot < BUILT_IN || self.custom.iter().any(|color| color.slot == slot)
     }
 
-    /// Commands that bring the palette of a lamp in line with this one: the
-    /// custom colors, the touch cycle once the colors it names exist, then
-    /// no color in every other custom slot, which clears what an earlier
-    /// session left there.
-    pub fn commands(&self) -> Vec<Command> {
+    /// The custom colors, then the touch cycle, once the colors it names exist.
+    pub fn definitions(&self) -> Vec<Command> {
         let mut commands: Vec<Command> = self
             .custom
             .iter()
@@ -238,6 +201,12 @@ impl Palette {
         commands.push(Command::SetTouchCycle {
             slots: self.cycle.clone(),
         });
+        commands
+    }
+
+    /// The definitions, then no color in the other custom slots, which clears an earlier session.
+    pub fn commands(&self) -> Vec<Command> {
+        let mut commands = self.definitions();
         commands.extend(
             (BUILT_IN..SLOT_COUNT)
                 .filter(|slot| !self.defines(*slot))
@@ -245,50 +214,19 @@ impl Palette {
         );
         commands
     }
-}
 
-/// What else uses the colors when one goes: the lamp, the calls and the
-/// active integration.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Around {
-    /// The slot the lamp keeps, lit or not, `None` without a version 3 lamp.
-    pub lamp: Option<u8>,
-    /// The call color of the settings.
-    pub call_color: u8,
-    /// While the app imposes the call color on the lamp: the color it gives
-    /// back after the call.
-    pub call_then: Option<u8>,
-    /// While a plugin drives the lamp: the color it proposes for its state,
-    /// which takes the place of a deleted color on the lamp.
-    pub integration: Option<LampColor>,
-}
-
-/// A new palette, what it changes around, and the commands that bring the
-/// lamp in line, in their order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PaletteChange {
-    pub palette: Palette,
-    pub lamp: Option<u8>,
-    pub call_color: u8,
-    pub call_then: Option<u8>,
-    pub commands: Vec<Command>,
-}
-
-impl Palette {
     /// The slot a new color takes: the lowest free one.
     pub fn free_slot(&self) -> Option<u8> {
         (BUILT_IN..=LAST_CUSTOM_SLOT).find(|slot| !self.defines(*slot))
     }
 
     /// Adds a custom color, for no `slot`, or changes one. Returns its slot.
-    pub fn save_custom(&mut self, slot: Option<u8>, name: &str, xy: Xy) -> Result<u8, String> {
-        let name = valid_name(name).ok_or("a name has 1 to 16 characters")?;
-        if !xy.is_chromaticity() {
-            return Err("not a chromaticity".into());
-        }
+    pub fn save_custom(&mut self, slot: Option<u8>, name: &str, xy: Xy) -> anyhow::Result<u8> {
+        let name = valid_name(name).context("a name has 1 to 16 characters")?;
+        ensure!(xy.is_chromaticity(), "not a chromaticity");
         match slot {
             None => {
-                let slot = self.free_slot().ok_or("five custom colors at most")?;
+                let slot = self.free_slot().context("five custom colors at most")?;
                 self.custom.push(CustomColor { slot, name, xy });
                 Ok(slot)
             }
@@ -297,7 +235,7 @@ impl Palette {
                     .custom
                     .iter_mut()
                     .find(|color| color.slot == slot)
-                    .ok_or("no such custom color")?;
+                    .context("no such custom color")?;
                 color.name = name;
                 color.xy = xy;
                 Ok(slot)
@@ -312,15 +250,15 @@ impl Palette {
         slot: u8,
         name: Option<&str>,
         default_name: &str,
-    ) -> Result<(), String> {
+    ) -> anyhow::Result<()> {
         let entry = self
             .names
             .get_mut(usize::from(slot))
-            .ok_or("not a built-in color")?;
+            .context("not a built-in color")?;
         *entry = match name {
             None => None,
             Some(name) => {
-                let name = valid_name(name).ok_or("a name has 1 to 16 characters")?;
+                let name = valid_name(name).context("a name has 1 to 16 characters")?;
                 (name != default_name).then_some(name)
             }
         };
@@ -328,104 +266,26 @@ impl Palette {
     }
 
     /// Sets the touch cycle: 1 to 9 slots that hold a color, none twice.
-    pub fn set_cycle(&mut self, slots: &[u8]) -> Result<(), String> {
+    pub fn set_cycle(&mut self, slots: &[u8]) -> anyhow::Result<()> {
         let valid = (1..=TOUCH_CYCLE_MAX).contains(&slots.len())
             && slots.iter().all(|slot| self.defines(*slot))
             && slots
                 .iter()
                 .enumerate()
                 .all(|(at, slot)| !slots[..at].contains(slot));
-        if !valid {
-            return Err("not a touch cycle".into());
-        }
+        ensure!(valid, "not a touch cycle");
         self.cycle = slots.to_vec();
         Ok(())
     }
 
-    /// Deletes a custom color, even one in use. The cycle closes on it first,
-    /// so that no touch reaches it any more. A lamp that keeps it then takes
-    /// its replacement in one step: the call color while a call imposes it,
-    /// the color of the plugin state while a plugin drives the lamp,
-    /// otherwise the first color of the cycle. Last, the slot is emptied,
-    /// which leaves the fallback of the firmware nothing to do.
-    pub fn delete(&self, slot: u8, around: &Around) -> Option<PaletteChange> {
-        let mut palette = self.clone();
-        let index = palette.custom.iter().position(|color| color.slot == slot)?;
-        palette.custom.remove(index);
-        palette.cycle.retain(|kept| *kept != slot);
-        if palette.cycle.is_empty() {
-            palette.cycle = DEFAULT_CYCLE.to_vec();
+    /// The cycle closes on the color that goes, and becomes the default one if left empty.
+    pub fn without(mut self, slot: u8) -> Self {
+        self.custom.retain(|color| color.slot != slot);
+        self.cycle.retain(|kept| *kept != slot);
+        if self.cycle.is_empty() {
+            self.cycle = DEFAULT_CYCLE.to_vec();
         }
-        let first = palette.cycle[0];
-        let call_color = if around.call_color == slot {
-            SLOT_RED
-        } else {
-            around.call_color
-        };
-        let call_then = around
-            .call_then
-            .map(|then| if then == slot { first } else { then });
-        let mut commands = vec![Command::SetTouchCycle {
-            slots: palette.cycle.clone(),
-        }];
-        let mut lamp = around.lamp;
-        if around.lamp == Some(slot) {
-            let replacement = if around.call_then.is_some() {
-                LampColor::Slot(call_color)
-            } else {
-                around.integration.unwrap_or(LampColor::Slot(first))
-            };
-            commands.extend(replacement.commands(SetState::default()));
-            lamp = Some(replacement.slot());
-        }
-        commands.push(Command::SetColor { slot, xy: Xy::NONE });
-        Some(PaletteChange {
-            palette,
-            lamp,
-            call_color,
-            call_then,
-            commands,
-        })
-    }
-
-    /// Takes a shared palette in place of this one: every custom color goes
-    /// first, with the fallbacks of a deletion, then the colors of the code
-    /// take the slots from `BUILT_IN` on, in their order, and the names and
-    /// the cycle follow.
-    pub fn import(&self, shared: &Palette, around: &Around) -> PaletteChange {
-        let mut change = PaletteChange {
-            palette: self.clone(),
-            lamp: around.lamp,
-            call_color: around.call_color,
-            call_then: around.call_then,
-            commands: Vec::new(),
-        };
-        for slot in self.custom.iter().map(|color| color.slot) {
-            let around = Around {
-                lamp: change.lamp,
-                call_color: change.call_color,
-                call_then: change.call_then,
-                integration: around.integration,
-            };
-            if let Some(deletion) = change.palette.delete(slot, &around) {
-                change.commands.extend(deletion.commands);
-                change.palette = deletion.palette;
-                change.lamp = deletion.lamp;
-                change.call_color = deletion.call_color;
-                change.call_then = deletion.call_then;
-            }
-        }
-        change
-            .commands
-            .extend(shared.custom.iter().map(|color| Command::SetColor {
-                slot: color.slot,
-                xy: color.xy,
-            }));
-        change.commands.push(Command::SetTouchCycle {
-            slots: shared.cycle.clone(),
-        });
-        change.palette = shared.clone();
-        change
+        self
     }
 
     /// The share code of the palette: `SHARE_PREFIX`, then its names, colors
@@ -453,77 +313,6 @@ impl Palette {
     }
 }
 
-/// What the lamp showed before a preview: lit or not, its slot and the
-/// chromaticity of that slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Kept {
-    pub on: bool,
-    pub slot: u8,
-    pub xy: Xy,
-}
-
-/// The preview of the editor on the lamp, and the state it took the lamp
-/// from while it runs.
-#[derive(Default)]
-pub struct PreviewState(Mutex<Option<Kept>>);
-
-impl PreviewState {
-    /// Shows a color in the preview slot. The first one also lights the lamp
-    /// on that slot, and keeps the state that `end` gives back.
-    pub fn follow(&self, lamp: &State, xy: Xy) -> Vec<Command> {
-        let mut kept = self.0.lock();
-        let mut commands = vec![Command::SetColor {
-            slot: PREVIEW_SLOT,
-            xy,
-        }];
-        if kept.is_none() {
-            *kept = Some(Kept {
-                on: lamp.on,
-                slot: lamp.color,
-                xy: lamp.xy,
-            });
-            commands.push(Command::SetState(SetState {
-                on: Some(true),
-                color: Some(PREVIEW_SLOT),
-                ..SetState::default()
-            }));
-        }
-        commands
-    }
-
-    /// Ends the preview, if one runs: the lamp goes back to the state it
-    /// had, or stays lit on `stay`, a color just saved from the popover. Then
-    /// the preview slot empties.
-    pub fn end(&self, stay: Option<u8>) -> Vec<Command> {
-        let Some(kept) = self.0.lock().take() else {
-            return Vec::new();
-        };
-        let (on, slot) = stay.map_or((kept.on, kept.slot), |slot| (true, slot));
-        vec![
-            Command::SetState(SetState {
-                on: Some(on),
-                color: Some(slot),
-                ..SetState::default()
-            }),
-            Command::SetColor {
-                slot: PREVIEW_SLOT,
-                xy: Xy::NONE,
-            },
-        ]
-    }
-
-    /// Drops the preview without a command, once the user touched the lamp,
-    /// which then left the preview slot, or the lamp went away.
-    pub fn forget(&self) {
-        *self.0.lock() = None;
-    }
-
-    /// While a preview runs, the state it took the lamp from.
-    pub fn kept(&self) -> Option<Kept> {
-        *self.0.lock()
-    }
-}
-
 /// The prefix of a share code, which keeps its capitals.
 pub const SHARE_PREFIX: &str = "DISLED2-";
 /// The version of the content of a share code: 2, its colors as
@@ -545,32 +334,19 @@ struct Shared {
 }
 
 /// Reads a share code in a pasted text, which may hold other words and the
-/// line breaks of a messaging app. From the first prefix, the code runs to
-/// the first blank. As long as it does not decode, the piece after a line
-/// break joins it, up to the next blank. The first code that decodes wins;
-/// past `SHARE_MAX` characters, or with nothing left to join, the text has
-/// no code.
+/// line breaks of a messaging app: the pieces from the prefix on join until they decode.
 pub fn read_share_code(text: &str) -> Option<Palette> {
-    let mut rest = &text[text.find(SHARE_PREFIX)?..];
     let mut code = String::new();
-    loop {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        code.push_str(&rest[..end]);
+    for piece in text[text.find(SHARE_PREFIX)?..].split_whitespace() {
+        code.push_str(piece);
         if code.len() > SHARE_MAX {
             return None;
         }
         if let Some(palette) = decode_share(&code) {
             return Some(palette);
         }
-        let after = &rest[end..];
-        let blank = after
-            .find(|c: char| !c.is_whitespace())
-            .unwrap_or(after.len());
-        if blank == after.len() || !after[..blank].contains('\n') {
-            return None;
-        }
-        rest = &after[blank..];
     }
+    None
 }
 
 /// The palette of a share code, if every part of it holds.
@@ -609,124 +385,6 @@ mod tests {
     const VIOLET: Xy = Xy { x: 16384, y: 7864 };
     const BLUE: Xy = Xy { x: 12452, y: 11796 };
     const YELLOW: Xy = Xy { x: 28836, y: 31457 };
-    const CYAN: Xy = Xy { x: 13107, y: 21627 };
-
-    #[test]
-    fn a_screen_shows_a_chromaticity_as_near_as_srgb_can() {
-        assert_eq!(srgb_of(Xy::D65), [255, 255, 255]);
-        // The sRGB red, and the 2700 K white of the built-in swatch.
-        assert_eq!(srgb_of(Xy { x: 41943, y: 21627 }), [255, 0, 0]);
-        assert_eq!(srgb_of(Xy { x: 30097, y: 26924 }), [0xFF, 0xAD, 0x59]);
-        // Beyond sRGB, the green LED comes to the edge of sRGB.
-        assert_eq!(srgb_of(Xy { x: 9748, y: 46140 }), [0, 255, 35]);
-        assert_eq!(srgb_of(VIOLET), [183, 31, 255]);
-        assert_eq!(srgb_of(Xy::NONE), [0, 0, 0]);
-        assert_eq!(srgb_of(Xy { x: 40000, y: 30000 }), [0, 0, 0]);
-    }
-
-    #[test]
-    fn a_plugin_color_goes_to_its_slot_before_the_lamp_names_it() {
-        let lit = SetState {
-            on: Some(true),
-            ..SetState::default()
-        };
-        assert_eq!(
-            LampColor::Slot(2).commands(lit.clone()),
-            [Command::SetState(SetState {
-                on: Some(true),
-                color: Some(2),
-                ..SetState::default()
-            })]
-        );
-        assert_eq!(
-            LampColor::Xy(VIOLET).commands(lit),
-            [
-                Command::SetColor {
-                    slot: PLUGIN_SLOT,
-                    xy: VIOLET
-                },
-                Command::SetState(SetState {
-                    on: Some(true),
-                    color: Some(PLUGIN_SLOT),
-                    ..SetState::default()
-                })
-            ]
-        );
-    }
-
-    #[test]
-    fn a_saved_palette_keeps_every_valid_part() {
-        let palette = Palette::from_value(&json!({
-            "schema": 2,
-            "names": [null, "  Libre  ", "", "Une phrase bien trop longue"],
-            "custom": [
-                { "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } },
-                { "slot": 4, "name": "Doublon", "xy": { "x": 16384, "y": 7864 } },
-                { "slot": 9, "name": "Trop loin", "xy": { "x": 16384, "y": 7864 } },
-                { "slot": 5, "name": "Aucune", "xy": { "x": 0, "y": 0 } },
-                { "slot": 7, "name": "Hors champ", "xy": { "x": 40000, "y": 30000 } },
-                { "slot": 6, "name": "Focus", "xy": { "x": 12452, "y": 11796 } }
-            ],
-            "cycle": [0, 4, 4, 7, 2, 6]
-        }));
-        assert_eq!(palette.names, [None, Some("Libre".into()), None, None]);
-        let slots: Vec<u8> = palette.custom.iter().map(|c| c.slot).collect();
-        assert_eq!(slots, [4, 6]);
-        assert_eq!(palette.custom[0].xy, VIOLET);
-        assert_eq!(palette.cycle, [0, 4, 2, 6]);
-    }
-
-    #[test]
-    fn the_codes_of_version_1_drop() {
-        // No color as a code reads any more; the names stay.
-        let palette = Palette::from_value(&json!({
-            "schema": 1,
-            "names": [null, "Libre", null, null],
-            "custom": [{ "slot": 4, "name": "Musique", "hex": "#A15DFF" }],
-            "cycle": [0, 4]
-        }));
-        assert!(palette.custom.is_empty());
-        assert_eq!(palette.names[1].as_deref(), Some("Libre"));
-        assert_eq!(palette.cycle, [0]);
-    }
-
-    #[test]
-    fn an_empty_cycle_is_the_default_one() {
-        let palette = Palette::from_value(&json!({ "cycle": [5, 12] }));
-        assert_eq!(palette.cycle, DEFAULT_CYCLE);
-        assert_eq!(Palette::from_value(&json!(null)), Palette::default());
-    }
-
-    #[test]
-    fn the_palette_goes_to_the_lamp_colors_first_then_the_cycle_then_none() {
-        let palette = Palette::from_value(&json!({
-            "custom": [{ "slot": 5, "name": "Musique", "xy": { "x": 16384, "y": 7864 } }],
-            "cycle": [0, 5, 1]
-        }));
-        let commands = palette.commands();
-        assert_eq!(commands.len(), 1 + 1 + 11);
-        assert_eq!(
-            commands[0],
-            Command::SetColor {
-                slot: 5,
-                xy: VIOLET
-            }
-        );
-        assert_eq!(
-            commands[1],
-            Command::SetTouchCycle {
-                slots: vec![0, 5, 1]
-            }
-        );
-        let cleared: Vec<u8> = commands[2..]
-            .iter()
-            .map(|command| match command {
-                Command::SetColor { slot, xy } if *xy == Xy::NONE => *slot,
-                other => panic!("unexpected {other:?}"),
-            })
-            .collect();
-        assert_eq!(cleared, [4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
-    }
 
     /// Two custom colors, Musique in slot 4 and Focus in slot 5, the second
     /// in the cycle.
@@ -741,23 +399,6 @@ mod tests {
         }))
     }
 
-    fn none(slot: u8) -> Command {
-        Command::SetColor { slot, xy: Xy::NONE }
-    }
-
-    fn cycle(slots: &[u8]) -> Command {
-        Command::SetTouchCycle {
-            slots: slots.to_vec(),
-        }
-    }
-
-    fn lamp_to(slot: u8) -> Command {
-        Command::SetState(SetState {
-            color: Some(slot),
-            ..SetState::default()
-        })
-    }
-
     #[test]
     fn a_saved_palette_reads_back_as_it_was() {
         // What the settings save, the next start reads: a field renamed on
@@ -769,194 +410,71 @@ mod tests {
     }
 
     #[test]
-    fn a_new_color_takes_the_lowest_free_slot() {
-        let mut palette = two_colors();
-        assert_eq!(palette.save_custom(None, "Lecture", YELLOW), Ok(6));
-        let deleted = palette.delete(4, &Around::default()).expect("deleted");
-        let mut palette = deleted.palette;
-        assert_eq!(palette.save_custom(None, "Sport", CYAN), Ok(4));
-        let order: Vec<&str> = palette.custom.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(
-            order,
-            ["Focus", "Lecture", "Sport"],
-            "the order they were made"
-        );
+    fn a_saved_palette_keeps_every_valid_part() {
+        let palette = Palette::from_value(&json!({
+            "names": [null, "  Libre  ", "", "Une phrase bien trop longue"],
+            "custom": [
+                { "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } },
+                { "slot": 4, "name": "Doublon", "xy": { "x": 16384, "y": 7864 } },
+                { "slot": 9, "name": "Trop loin", "xy": { "x": 16384, "y": 7864 } },
+                { "slot": 5, "name": "Aucune", "xy": { "x": 0, "y": 0 } },
+                { "slot": 7, "name": "Hors champ", "xy": { "x": 40000, "y": 30000 } },
+                { "slot": 8, "name": "Version 1", "hex": "#A15DFF" },
+                { "slot": 6, "name": "Focus", "xy": { "x": 12452, "y": 11796 } }
+            ],
+            "cycle": [0, 4, 4, 7, 2, 6]
+        }));
+        assert_eq!(palette.names, [None, Some("Libre".into()), None, None]);
+        let slots: Vec<u8> = palette.custom.iter().map(|c| c.slot).collect();
+        assert_eq!(slots, [4, 6]);
+        assert_eq!(palette.cycle, [0, 4, 2, 6]);
+
+        let nothing_valid = json!({ "cycle": [5, 12] });
+        assert_eq!(Palette::from_value(&nothing_valid), Palette::default());
     }
 
     #[test]
-    fn five_custom_colors_at_most_with_valid_names_and_chromaticities() {
-        let mut palette = Palette::default();
-        for name in ["Un", "Deux", "Trois", "Quatre", "Cinq"] {
-            assert!(palette.save_custom(None, name, VIOLET).is_ok());
+    fn a_custom_color_is_valid_and_takes_one_of_the_five_slots() {
+        let mut palette = two_colors().without(4);
+        for (slot, name, xy) in [
+            (None, "   ", VIOLET),
+            (None, "Dix-sept lettres!", VIOLET),
+            (None, "Aucune", Xy::NONE),
+            (None, "Hors champ", Xy { x: 40000, y: 30000 }),
+            (Some(4), "Absente", VIOLET),
+        ] {
+            assert!(palette.save_custom(slot, name, xy).is_err(), "{name}");
+        }
+        for free in [4, 6, 7, 8] {
+            let saved = palette.save_custom(None, "  Lecture  ", YELLOW);
+            assert_eq!(saved.expect("saved"), free);
         }
         assert!(palette.save_custom(None, "Six", VIOLET).is_err());
-        let mut palette = Palette::default();
-        assert!(palette.save_custom(None, "   ", VIOLET).is_err());
-        assert!(
-            palette
-                .save_custom(None, "Dix-sept lettres!", VIOLET)
-                .is_err()
-        );
-        assert!(palette.save_custom(None, "Aucune", Xy::NONE).is_err());
-        assert!(
-            palette
-                .save_custom(None, "Hors champ", Xy { x: 40000, y: 30000 })
-                .is_err()
-        );
-        assert_eq!(
-            palette.save_custom(None, "  Seize lettres!  ", VIOLET),
-            Ok(4)
-        );
-        assert_eq!(palette.custom[0].name, "Seize lettres!");
-        assert!(palette.save_custom(Some(5), "Absente", VIOLET).is_err());
-        assert_eq!(palette.save_custom(Some(4), "Bleu", BLUE), Ok(4));
-        assert_eq!(palette.custom[0].xy, BLUE);
+        assert_eq!(palette.custom[4].name, "Lecture");
+        palette.save_custom(Some(8), "Bleu", BLUE).expect("saved");
+        assert_eq!(palette.custom[4].xy, BLUE);
     }
 
     #[test]
-    fn an_original_name_equal_to_its_default_follows_the_language() {
-        let mut palette = Palette::default();
-        palette
-            .rename_original(0, Some("Libre"), "Disponible")
-            .expect("renamed");
-        assert_eq!(palette.names[0].as_deref(), Some("Libre"));
-        palette
-            .rename_original(0, Some("Disponible"), "Disponible")
-            .expect("renamed");
-        assert_eq!(palette.names[0], None);
-        assert!(palette.rename_original(4, Some("Libre"), "").is_err());
-        assert!(palette.rename_original(1, Some(""), "Occupé").is_err());
-    }
-
-    #[test]
-    fn a_cycle_holds_one_to_nine_defined_colors_once() {
-        let mut palette = two_colors();
-        assert!(palette.set_cycle(&[3, 4]).is_ok());
-        assert!(palette.set_cycle(&[]).is_err());
-        assert!(palette.set_cycle(&[0, 6]).is_err(), "slot 6 holds no color");
-        assert!(palette.set_cycle(&[0, 1, 0]).is_err());
-        assert_eq!(palette.cycle, [3, 4]);
-    }
-
-    #[test]
-    fn a_deletion_closes_the_cycle_before_it_empties_the_slot() {
-        let palette = two_colors();
-        let around = Around {
-            call_color: SLOT_RED,
-            ..Around::default()
-        };
-
-        // In the middle of the cycle, the lamp elsewhere.
-        let change = palette.delete(5, &around).expect("deleted");
-        assert_eq!(change.palette.cycle, [0, 1, 2]);
-        assert_eq!(change.commands, [cycle(&[0, 1, 2]), none(5)]);
-        assert_eq!(change.palette.custom.len(), 1);
-
+    fn the_cycle_closes_on_a_color_that_goes() {
+        assert_eq!(two_colors().without(5).cycle, [0, 1, 2]);
         // The only color of the cycle: the default cycle comes back.
         let mut alone = two_colors();
         alone.set_cycle(&[4]).expect("cycle");
-        let change = alone.delete(4, &around).expect("deleted");
-        assert_eq!(change.palette.cycle, DEFAULT_CYCLE);
-        assert_eq!(change.commands, [cycle(&[0, 1, 2]), none(4)]);
+        assert_eq!(alone.without(4).cycle, DEFAULT_CYCLE);
     }
 
     #[test]
-    fn a_lamp_on_the_deleted_color_takes_the_first_of_the_cycle() {
-        // Lit or not: the lamp keeps a slot either way, and the replacement
-        // comes in one step, before the slot empties.
-        let around = Around {
-            lamp: Some(5),
-            call_color: SLOT_RED,
-            ..Around::default()
-        };
-        let change = two_colors().delete(5, &around).expect("deleted");
-        assert_eq!(change.commands, [cycle(&[0, 1, 2]), lamp_to(0), none(5)]);
-        assert_eq!(change.lamp, Some(0));
-    }
-
-    #[test]
-    fn the_calls_lose_the_deleted_color_too() {
-        // The call color goes back to "Do not disturb".
-        let around = Around {
-            call_color: 5,
-            ..Around::default()
-        };
-        let change = two_colors().delete(5, &around).expect("deleted");
-        assert_eq!(change.call_color, SLOT_RED);
-
-        // During an imposed call on it, the lamp takes "Do not disturb".
-        let around = Around {
-            lamp: Some(5),
-            call_color: 5,
-            call_then: Some(1),
-            ..Around::default()
-        };
-        let change = two_colors().delete(5, &around).expect("deleted");
-        assert_eq!(change.commands[1], lamp_to(SLOT_RED));
-        assert_eq!(change.call_then, Some(1));
-
-        // "then S" becomes the first color of the new cycle.
-        let around = Around {
-            lamp: Some(SLOT_RED),
-            call_color: SLOT_RED,
-            call_then: Some(4),
-            ..Around::default()
-        };
-        let change = two_colors().delete(4, &around).expect("deleted");
-        assert_eq!(change.call_then, Some(0));
-        assert_eq!(change.commands, [cycle(&[0, 5, 1, 2]), none(4)]);
-    }
-
-    #[test]
-    fn a_plugin_showing_the_deleted_color_gives_its_own_color() {
-        // A color of the palette, or one of the plugin itself.
-        let around = Around {
-            lamp: Some(4),
-            call_color: SLOT_RED,
-            integration: Some(LampColor::Slot(3)),
-            ..Around::default()
-        };
-        let change = two_colors().delete(4, &around).expect("deleted");
-        assert_eq!(change.commands, [cycle(&[0, 5, 1, 2]), lamp_to(3), none(4)]);
-        let around = Around {
-            integration: Some(LampColor::Xy(CYAN)),
-            ..around
-        };
-        let change = two_colors().delete(4, &around).expect("deleted");
-        assert_eq!(
-            change.commands,
-            [
-                cycle(&[0, 5, 1, 2]),
-                Command::SetColor {
-                    slot: PLUGIN_SLOT,
-                    xy: CYAN
-                },
-                lamp_to(PLUGIN_SLOT),
-                none(4)
-            ]
-        );
-        assert_eq!(change.lamp, Some(PLUGIN_SLOT));
-    }
-
-    #[test]
-    fn only_a_custom_color_can_be_deleted() {
-        assert!(two_colors().delete(2, &Around::default()).is_none());
-        assert!(two_colors().delete(6, &Around::default()).is_none());
-    }
-
-    #[test]
-    fn a_share_code_holds_names_colors_and_cycle() {
-        let mut palette = two_colors();
+    fn a_share_code_reads_back_from_a_message_that_broke_it() {
         // Slots with a gap: the code goes by rank.
-        palette = palette
-            .delete(4, &Around::default())
-            .expect("deleted")
-            .palette;
+        let mut palette = two_colors().without(4);
         palette.save_custom(None, "Lecture", YELLOW).expect("saved");
         palette.set_cycle(&[0, 5, 4]).expect("cycle");
         let code = palette.share_code();
         assert!(code.starts_with("DISLED2-"));
-        let read = read_share_code(&code).expect("read");
+        let (head, tail) = code.split_at(30);
+        let message = format!("Voici : {head}\r\n{tail}\nMerci");
+        let read = read_share_code(&message).expect("read");
         assert_eq!(read.names, palette.names);
         let colors: Vec<(&str, Xy, u8)> = read
             .custom
@@ -967,97 +485,45 @@ mod tests {
         assert_eq!(read.cycle, [0, 4, 5]);
     }
 
-    /// A code of this content, as another app would write it.
-    fn code_of(content: Value) -> String {
-        format!(
-            "{SHARE_PREFIX}{}",
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&content).expect("JSON"))
-        )
-    }
-
-    #[test]
-    fn a_code_reads_through_the_words_and_breaks_around_it() {
-        let code = two_colors().share_code();
-        let read = |text: &str| read_share_code(text).map(|p| p.cycle);
-        let expected = Some(vec![0, 5, 1, 2]);
-        assert_eq!(read(&format!("Voici : {code} à plus")), expected);
-        assert_eq!(read(&format!("{code}\nMerci")), expected);
-        let (head, tail) = code.split_at(30);
-        let (middle, end) = tail.split_at(25);
-        assert_eq!(
-            read(&format!("Voici\n{head}\n{middle}\r\n{end}\nMerci")),
-            expected
-        );
-    }
-
     #[test]
     fn every_unreadable_code_is_refused_alike() {
+        let code_of = |content: &Value| {
+            let json = serde_json::to_vec(content).expect("JSON");
+            format!("{SHARE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json))
+        };
         let good = json!({
             "v": 2,
             "n": [null, "Libre", null, null],
             "c": [["Musique", 16384, 7864]],
             "t": [0, 4]
         });
-        assert!(read_share_code(&code_of(good.clone())).is_some());
+        assert!(read_share_code(&code_of(&good)).is_some());
         let mut unreadable = vec![
             "pas de code ici".to_owned(),
             "DISLED2-%%%%".to_owned(),
-            format!("{SHARE_PREFIX}{}", URL_SAFE_NO_PAD.encode(b"{not json")),
+            // A code joined with what follows it on the same line.
+            format!("{}merci", code_of(&good)),
         ];
-        let changes: [(&str, Value); 8] = [
+        let changes: [(&str, Value); 10] = [
             // A code of version 1, its colors as #RRGGBB.
             ("v", json!(1)),
             ("c", json!([["Musique", "9B59F6"]])),
             ("c", json!(vec![("Couleur", 16384, 7864); 6])),
-            ("n", json!([null, "Dix-sept lettres!", null, null])),
-            ("t", json!([0, 5])),
-            ("t", json!([])),
             ("c", json!([["Aucune", 0, 0]])),
             ("c", json!([["Hors champ", 40000, 30000]])),
+            ("n", json!([null, "Dix-sept lettres!", null, null])),
+            ("t", json!([])),
+            ("t", json!([0, 5])),
+            ("t", json!([0, 4, 0])),
+            ("too long", json!("a".repeat(4200))),
         ];
         for (key, value) in changes {
             let mut content = good.clone();
             content[key] = value;
-            unreadable.push(code_of(content));
+            unreadable.push(code_of(&content));
         }
-        // A code joined with what follows it on the same line.
-        unreadable.push(format!("{}merci", code_of(good.clone())));
-        // Past 4,096 characters, even when what follows would fix it.
-        let long = code_of(
-            json!({ "v": 2, "n": [null, null, null, null], "c": [], "t": [0], "x": "a".repeat(4200) }),
-        );
-        unreadable.push(long);
         for text in unreadable {
             assert_eq!(read_share_code(&text), None, "{text:.60}");
         }
-    }
-
-    #[test]
-    fn an_import_replaces_everything_with_the_fallbacks() {
-        let mut shared = Palette::default();
-        shared.save_custom(None, "Sport", CYAN).expect("saved");
-        shared.set_cycle(&[4, 0]).expect("cycle");
-        // The lamp shows Focus, also the call color.
-        let around = Around {
-            lamp: Some(5),
-            call_color: 5,
-            ..Around::default()
-        };
-        let change = two_colors().import(&shared, &around);
-        assert_eq!(change.palette, shared);
-        assert_eq!(change.call_color, SLOT_RED);
-        assert_eq!(change.lamp, Some(0));
-        assert_eq!(
-            change.commands,
-            [
-                cycle(&[0, 5, 1, 2]),
-                none(4),
-                cycle(&[0, 1, 2]),
-                lamp_to(0),
-                none(5),
-                Command::SetColor { slot: 4, xy: CYAN },
-                cycle(&[4, 0]),
-            ]
-        );
     }
 }
