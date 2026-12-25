@@ -209,7 +209,9 @@ that started the alert.
   ([Presses](#presses)). A press still held when the alert ends does
   nothing either, not even at its release, and sends no `TOUCH`.
 - A host that turns the lamp off ends the alert (reason 1), as do a USB
-  suspend (reason 2) and a self-test (reason 4).
+  suspend (reason 2) and a self-test (reason 4). When the USB link becomes
+  unconfigured, the alert ends too, without an `ALERT_DONE`: the next host
+  never asked for it.
 
 ### Presses
 
@@ -235,7 +237,8 @@ touch, and answers `SET_STATE`, `SET_AUTO_BIAS`, `SET_COLOR`, `ALERT` and a
 second `SELF_TEST` with `ERROR` (busy). A running alert stops when the test
 starts. Only a person can check the colors: the result covers the light
 sensor and the touch. A USB suspend cuts the test short: the result follows
-the resume, with bit 3 of `results` clear.
+the resume, with bit 3 of `results` clear. A test also ends when the USB
+link becomes unconfigured, without a result.
 
 ## Messages (lamp to host)
 

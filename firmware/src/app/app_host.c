@@ -58,11 +58,6 @@ static void check_touch_mode(uint32_t now_ms)
 
 static void observe_changes(void)
 {
-    if (app.link == USB_LINK_UNCONFIGURED) {
-        /* A suspended host still waits for the result; the next one never asked. */
-        app.self_test_report = false;
-        app.alert_report = false;
-    }
     const proto_state_t now = observe();
     host_notify_observe(&s_notify, &now);
 }
