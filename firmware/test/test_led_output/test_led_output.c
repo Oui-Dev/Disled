@@ -14,8 +14,7 @@
 #include "led_output.h"
 #include "test_support.h"
 
-#define PERIOD 3600u
-#define FULL   (PERIOD * PWM_DITHER_SUBTICKS)
+#define FULL LED_DUTY_FULL
 
 static const power_config_t power = {
     .full_scale_ma = { 86, 63, 125 },
@@ -29,7 +28,6 @@ static const led_output_config_t config = {
     .power = &power,
     .light = tables,
     .fade_ms = 300,
-    .pwm_period = PERIOD,
     .alert_depth_permille = 300,
 };
 
@@ -41,7 +39,6 @@ static const led_output_config_t losing_config = {
     .power = &power,
     .light = losing_tables,
     .fade_ms = 300,
-    .pwm_period = PERIOD,
     .alert_depth_permille = 300,
 };
 
@@ -245,7 +242,7 @@ static uint32_t check_random_updates(const led_output_config_t *cfg)
         uint64_t uncapped = 0; /* what the light would draw without the cap */
         for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
             current += (uint64_t)duty[c] * power.full_scale_ma[c] * 10u;
-            uncapped += (uint64_t)led_cal_duty(&cfg->light[c], out.visible[c], FULL) *
+            uncapped += (uint64_t)led_cal_duty(&cfg->light[c], out.visible[c]) *
                         power.full_scale_ma[c] * 10u;
         }
         if (current > (uint64_t)cap_ma * 10u * FULL) {

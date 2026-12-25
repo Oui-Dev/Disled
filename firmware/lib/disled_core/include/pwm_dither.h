@@ -15,8 +15,6 @@
 
 /* 16 periods at 20 kHz repeat at 1.25 kHz, beyond visible flicker. */
 #define PWM_DITHER_SUBTICKS 16u
-/* Largest period whose 100 % duty in sub-ticks fits 16 bits. */
-#define PWM_DITHER_PERIOD_MAX 4095u
 
 static inline uint16_t pwm_dither_next(uint8_t *accumulator, uint16_t subticks)
 {

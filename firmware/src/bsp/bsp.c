@@ -34,16 +34,15 @@ static void capture_reset_cause(void)
 static void init_clocks(void)
 {
     /* SystemInit() left the chip on the internal oscillator, with these
-     * fields cleared. PLL = 8 MHz crystal x 18 = 144 MHz = HCLK.
+     * fields cleared. PLL = 8 MHz x 18 = 144 MHz = HCLK.
      * I2C needs PCLK1 <= 60 MHz: the SDK writes PCLK1 in MHz into a 6-bit
      * field and only clamps it to 60 afterwards, so 72 MHz silently becomes
      * 8 MHz and breaks every byte transfer. 144 / 4 = 36 MHz; the APB1
      * timers then run at 72 MHz.
      * The ADC clock, PCLK2 / 8, must stay within 14 MHz: 72 / 8 = 9 MHz.
      * USB: 144 / 3 = 48 MHz. */
-    RCC->CFGR0 |= RCC_PLLSRC_HSE | RCC_PLLXTPRE_HSE | RCC_PLLMULL18 | RCC_PPRE1_DIV4 |
-                  RCC_PPRE2_DIV2 | RCC_ADCPRE_DIV8 | ((uint32_t)RCC_USBCLKSource_PLLCLK_Div3 << 22);
-    /* If the crystal fails, the chip stays on the internal oscillator. */
+    RCC->CFGR0 |= RCC_PLLXTPRE_HSE | RCC_PLLMULL18 | RCC_PPRE1_DIV4 | RCC_PPRE2_DIV2 |
+                  RCC_ADCPRE_DIV8 | ((uint32_t)RCC_USBCLKSource_PLLCLK_Div3 << 22);
     s_crystal_ok = bsp_power_full_clock();
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB | RCC_APB2Periph_AFIO,
@@ -74,12 +73,6 @@ reset_cause_t bsp_reset_cause(void)
 bool bsp_crystal_ok(void)
 {
     return s_crystal_ok;
-}
-
-uint32_t bsp_apb1_timer_clock_hz(void)
-{
-    /* APB1 runs at HCLK / 4 (init_clocks), and its timers at twice that. */
-    return SystemCoreClock / 2u;
 }
 
 /* Stack bounds from the linker script (2 KB at the top of RAM). */

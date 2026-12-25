@@ -25,21 +25,12 @@ _Static_assert(APP_ALERT_DEPTH_PERMILLE <= ALERT_DEPTH_MAX_PERMILLE, "the breath
 
 /* --- LED -------------------------------------------------------------- */
 
-/* As app_init() sets it up, at the period of the light tables. */
-static const led_output_config_t output_config = {
-    .power = &app_power_config,
-    .light = app_led_light_cal,
-    .fade_ms = APP_LED_FADE_MS,
-    .pwm_period = APP_LED_CAL_PERIOD,
-    .alert_depth_permille = APP_ALERT_DEPTH_PERMILLE,
-};
-
 static led_output_t out;
 
 /* The duties of a built-in color at a level, once its fade is over. */
 static void show(size_t slot, uint16_t level_permille, uint16_t duty[LED_CHANNEL_COUNT])
 {
-    led_output_init(&out, &output_config);
+    led_output_init(&out, &app_led_output_config);
     const led_output_inputs_t in = {
         .on = true,
         .drive = app_builtin_colors[slot].drive,

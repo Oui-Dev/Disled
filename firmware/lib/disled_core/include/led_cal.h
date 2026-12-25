@@ -32,6 +32,11 @@
 #define LED_LIGHT_TICKS 128u /* whole ticks in a light table */
 #define LED_OFFSET_MIN  (-1024)
 
+/* Timer ticks per PWM period that the light tables were measured at: 20 kHz,
+ * above any audible capacitor whine, as TIM3 runs at 72 MHz (bsp.c). */
+#define LED_PWM_PERIOD 3600u
+#define LED_DUTY_FULL  (LED_PWM_PERIOD * PWM_DITHER_SUBTICKS)
+
 /* The white of the calibration, D65: x 0.3127 and y 0.3290, times XY_ONE. */
 #define LED_WHITE_X 20493u
 #define LED_WHITE_Y 21561u
@@ -68,9 +73,7 @@ bool led_cal_xy_valid(xy16_t xy);
  * saturated. Black for anything but a chromaticity, no color included. */
 rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy);
 
-/* The duty, in sub-ticks, nearest to `light` (0 to LED_LIGHT_FULL) on a
- * channel whose 100 % duty is `full` sub-ticks. Nearer to dark than to the
- * first light of the table, no pulse at all. */
-uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full);
+/* The duty, in sub-ticks, nearest to `light` (0 to LED_LIGHT_FULL). */
+uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light);
 
 #endif /* DISLED_LED_CAL_H */

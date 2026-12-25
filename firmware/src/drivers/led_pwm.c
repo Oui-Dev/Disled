@@ -8,13 +8,16 @@
 #include <stddef.h>
 
 #include "bsp/board.h"
-#include "bsp/bsp.h"
 #include "bsp/bsp_gpio.h"
 #include "bsp/ch32.h"
+#include "led_cal.h"
 #include "pwm_dither.h"
 
-static uint16_t s_period;
+/* PWM periods in 1 ms: TIM3 runs at 72 MHz (bsp.c). */
+#define SAMPLE_PERIODS (72000000u / LED_PWM_PERIOD / 1000u)
+
 static volatile led_pwm_sample_callback_t s_sample_callback;
+static uint8_t s_periods; /* since the last sample point, interrupt only */
 
 /* Duties in sub-ticks, written by the main loop and read by the update
  * interrupt (16-bit stores are atomic). */
@@ -36,23 +39,16 @@ static void set_modes(uint16_t led)
     BOARD_LED_TIMER->CHCTLR2 = (uint16_t)(led | TIM_OC3PE | TIM_OC4PE);
 }
 
-void led_pwm_init(uint32_t frequency_hz)
+void led_pwm_init(void)
 {
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM3, ENABLE);
 
-    /* Largest resolution within PWM_DITHER_PERIOD_MAX: prescaler only if
-     * needed (72 MHz / 20 kHz = 3600 ticks needs none). */
-    const uint32_t ticks = bsp_apb1_timer_clock_hz() / frequency_hz;
-    const uint32_t prescaler = (ticks - 1u) / PWM_DITHER_PERIOD_MAX;
-    s_period = (uint16_t)(ticks / (prescaler + 1u));
-
-    BOARD_LED_TIMER->PSC = (uint16_t)prescaler;
-    BOARD_LED_TIMER->ATRLR = (uint16_t)(s_period - 1u);
-    BOARD_LED_TIMER->CH4CVR = (uint16_t)(s_period / 2u);
+    BOARD_LED_TIMER->ATRLR = LED_PWM_PERIOD - 1u;
+    BOARD_LED_TIMER->CH4CVR = LED_PWM_PERIOD / 2u;
     /* Channel 4 drives no pin: PB1 is the touch input. */
     BOARD_LED_TIMER->CCER = TIM_CC1E | TIM_CC2E | TIM_CC3E;
     BOARD_LED_TIMER->CTLR1 = TIM_ARPE;
-    led_pwm_start(); /* its update event also loads the prescaler */
+    led_pwm_start();
 
     /* Hand the pins to the timer only now, with every duty at 0 %. The gate
      * resistors (100 Ω) set how fast the MOSFETs switch; 10 MHz edges still
@@ -95,16 +91,10 @@ void led_pwm_start(void)
     BOARD_LED_TIMER->CTLR1 |= TIM_CEN;
 }
 
-uint16_t led_pwm_period(void)
-{
-    return s_period;
-}
-
 void led_pwm_set(const uint16_t duty[LED_CHANNEL_COUNT])
 {
-    const uint16_t full = (uint16_t)(s_period * PWM_DITHER_SUBTICKS);
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        s_duty[i] = (duty[i] > full) ? full : duty[i];
+        s_duty[i] = (duty[i] > LED_DUTY_FULL) ? LED_DUTY_FULL : duty[i];
     }
 }
 
@@ -161,8 +151,13 @@ void led_pwm_set_sample_callback(led_pwm_sample_callback_t callback)
     s_sample_callback = callback;
 }
 
-void led_pwm_arm_sample(void)
+/* Arms channel 4 for the middle of this period, its stale flag cleared first. */
+static void count_period(void)
 {
+    if (s_sample_callback == NULL || ++s_periods < SAMPLE_PERIODS) {
+        return;
+    }
+    s_periods = 0;
     BOARD_LED_TIMER->INTFR = (uint16_t)~TIM_IT_CC4;
     BOARD_LED_TIMER->DMAINTENR |= TIM_IT_CC4;
 }
@@ -174,6 +169,7 @@ void TIM3_IRQHandler(void)
     if ((flags & TIM_IT_Update) != 0u) {
         BOARD_LED_TIMER->INTFR = (uint16_t)~TIM_IT_Update;
         dither_period();
+        count_period();
     }
     /* The CC4 flag rises every period: only an armed sample counts. */
     if ((BOARD_LED_TIMER->INTFR & BOARD_LED_TIMER->DMAINTENR & TIM_IT_CC4) != 0u) {

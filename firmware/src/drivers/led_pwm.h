@@ -14,16 +14,13 @@
 
 #include "disled_types.h"
 
-/* Starts the PWM at `frequency_hz` with all channels at 0 %. */
-void led_pwm_init(uint32_t frequency_hz);
+/* Starts the PWM with all channels at 0 %. */
+void led_pwm_init(void);
 
 /* Stops the timer with every output low (USB suspend), and restarts it at
  * 0 %. The touch sample point needs the timer: stop the touch first. */
 void led_pwm_stop(void);
 void led_pwm_start(void);
-
-/* Timer ticks for 100 % duty. */
-uint16_t led_pwm_period(void);
 
 #if DISLED_DEBUG
 #include <stddef.h>
@@ -45,10 +42,8 @@ uint8_t led_pwm_pattern_length(void);
  * period. */
 void led_pwm_set(const uint16_t duty[LED_CHANNEL_COUNT]);
 
-/* Sample point: `callback` runs in interrupt context once per arming, in
- * the middle of the PWM period. */
+/* `callback` runs every millisecond, in interrupt context, at the sample point. */
 typedef void (*led_pwm_sample_callback_t)(void);
 void led_pwm_set_sample_callback(led_pwm_sample_callback_t callback);
-void led_pwm_arm_sample(void);
 
 #endif /* DISLED_LED_PWM_H */

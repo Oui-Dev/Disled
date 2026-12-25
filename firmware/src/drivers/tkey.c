@@ -92,13 +92,10 @@ void tkey_start(void)
     ADC1->CTLR2 |= ADC_ADON;
     TKey1->CTLR1 |= ADC_CTLR1_TKENABLE | ADC_CTLR1_BUFEN;
     led_pwm_set_sample_callback(measure);
-    /* Every millisecond, from the SysTick interrupt. */
-    bsp_time_set_tick_hook(led_pwm_arm_sample);
 }
 
 void tkey_stop(void)
 {
-    bsp_time_set_tick_hook(NULL);
     led_pwm_set_sample_callback(NULL);
     /* Powered down, within the 2.5 mA of a suspended USB device. */
     TKey1->CTLR1 &= ~(ADC_CTLR1_TKENABLE | ADC_CTLR1_BUFEN);
