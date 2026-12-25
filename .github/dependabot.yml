@@ -3,7 +3,8 @@
 version: 2
 # Commit messages follow Conventional Commits, which release-please reads
 # (docs/releasing.md). fix(deps) releases the component it touches;
-# chore(deps-dev), build(deps) and ci(deps) release nothing.
+# chore(deps-dev), build(deps) and ci(deps) release nothing. A new version
+# waits a week, time for a bad one to be found, security updates aside.
 updates:
   # APP dependencies: front end and Tauri CLI
   - package-ecosystem: 'npm'
@@ -11,6 +12,8 @@ updates:
     schedule:
       interval: 'weekly'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     target-branch: 'main'
     open-pull-requests-limit: 8
     commit-message:
@@ -48,6 +51,8 @@ updates:
     schedule:
       interval: 'weekly'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     target-branch: 'main'
     open-pull-requests-limit: 8
     commit-message:
@@ -73,6 +78,8 @@ updates:
     schedule:
       interval: 'weekly'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     target-branch: 'main'
     commit-message:
       prefix: 'build'
@@ -90,6 +97,8 @@ updates:
     schedule:
       interval: 'weekly'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     target-branch: 'main'
     commit-message:
       prefix: 'build'
@@ -98,12 +107,16 @@ updates:
       - 'type:dependencies'
       - 'service:firmware'
 
-  # CI dependencies
+  # CI dependencies. '/' covers the workflows only.
   - package-ecosystem: 'github-actions'
-    directory: '/'
+    directories:
+      - '/'
+      - '/.github/actions/setup-app'
     schedule:
       interval: 'weekly'
       timezone: 'UTC'
+    cooldown:
+      default-days: 7
     target-branch: 'main'
     commit-message:
       prefix: 'ci'
