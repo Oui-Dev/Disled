@@ -15,7 +15,7 @@ The lamp owns its state. The touch changes it locally, the host reads and
 changes it, and the lamp notifies every change. [behavior.md](behavior.md)
 specifies the behavior itself. The lamp keeps nothing across a restart:
 the desktop app sends it the custom colors, the touch cycle and its settings
-at every connection. While the lamp follows an integration, and during a
+at every connection. While the lamp follows a plugin, and during a
 call, the app chooses its color.
 
 ## Firmware
@@ -217,67 +217,144 @@ the [plugins](plugins/README.md) and the updates. The windows, in Vue
 (`app/src`), show what it tells them and send what the user asks. USB
 stays in Rust because the macOS web view has no WebHID, and because a
 connection owned by the backend keeps working while every window is
-hidden. [app/README.md](../app/README.md#layout) lists the modules.
+hidden. The header of each file of the backend says what it does.
 
 ### Threads
 
 Tauri runs the windows (`windows.rs`), the tray (`tray.rs`) and the
-commands of the windows (`main.rs`) on its main thread, or on its async
+commands of the windows (`commands/`) on its main thread, or on its async
 runtime for the async commands. The app adds:
 
 | Thread | Module | Owns |
 |---|---|---|
-| `disled-usb` | `device.rs` | the lamp through hidapi: discovery, reconnection, a queue of commands, the heartbeat, the messages decoded by `crates/disled-protocol`, and after the INFO of a version 3 lamp its settings, colors and touch cycle again ([connection](../protocol/README.md#connection)) |
+| `disled-usb` | `device.rs` | the lamp through hidapi: discovery, reconnection, a queue of commands, the heartbeat, the messages decoded by `crates/disled-protocol` |
 | `disled-mic` | `calls/` | the reading of the microphone in use, while the control wants it |
-| `disled-updates` | `updates.rs` | the checks of the app and of the firmware, at start-up then daily |
 | `disled-firmware` | `firmware.rs` | a lamp install: download, signature check, then wchisp (`crates/disled-flash`) |
-| `disled-plugin-<id>` | `plugins/process.rs` | the program of a plugin, its pipes and its restarts |
-| tasks on the async runtime | `plugins/http.rs`, `plugins/mod.rs` | the local server of the plugins, and the states whose time runs out |
+| tasks on the async runtime | `plugins/mod.rs` | the host of the plugins (`plugins/host.rs`): their approvals, their states and their settings |
+| | `plugins/process.rs` | the program of a plugin, one task each: its pipes and its restarts |
+| | `plugins/http.rs` | the local server of the plugins |
+| | `updates.rs` | the checks of the app, of the firmware and of the plugins that came from the catalog, at start-up then daily, and the install of an app update |
+| | `published.rs` | the events of the values that the windows follow |
+| | `lamp.rs` | the tray and the state that the plugins read of the lamp, worked out again when the lamp, the palette, the language, the control or the lamp update changes |
 
-What they share lives in the objects that Tauri manages, each behind a
-lock of its own: the settings, the palette, the control, the host of the
-plugins, the status of the updates. The USB worker takes its commands
-through a queue.
+What they share lives in the objects that Tauri manages. The lamp, the
+status of the control, the settings, the palette, the language, the plugins
+and the status of both updates are each a `Published` value (`published.rs`):
+a change from any thread reaches the windows through one task, so that they
+end on the last one. The control has a lock of its own.
+
+The USB worker knows the protocol only. It takes its commands through a
+queue, and tells the app what happens through a callback, `lamp::on_event`,
+on its own thread. After the INFO of a version 3 lamp, that callback queues
+the settings, the colors and the touch cycle again
+([connection](../protocol/README.md#connection)). The control does it too
+after a self-test, when the lamp refused a change meanwhile. The tests run
+the worker on a port of their own, in place of the lamp.
+
+An app update restarts the app, so the backend refuses one while a lamp is
+being flashed, and a flash while an app update is being installed. Likewise,
+Quit opens the page Maintenance while a lamp is being flashed, instead of
+ending the app (`windows::quit`).
 
 ### Events
 
-The backend tells every window of a change through Tauri events:
-`device-connection`, `device-message` (the telemetry to the Diagnostics
-window only), `device-protocol-error`, `settings-changed`,
-`colors-changed`, `locale-changed`, `control-changed`, `plugins-changed`
-(with no token), `update-status` and `firmware-status`. A window that opens
-reads each value once, then follows its event (`follow` in
-`src/ipc/events.ts`). A window that shows the lamp also asks it for its
-INFO, its GAMUT and its STATE (`src/stores/lamp.ts`).
+The backend tells every window of a change through Tauri events, each with
+the whole value: `lamp-changed` (the connection or why there is none, the
+INFO, the GAMUT and the STATE), `control-changed`, `settings-changed`,
+`colors-changed`, `locale-changed`, `plugins-changed`,
+`update-status` and `firmware-status`. A window reads each value once, then
+follows its event (`useBackendValue` in `src/ipc/events.ts`), and never asks
+the lamp for what the backend knows.
+
+Two events carry what streams: `device-message`, the other messages of the
+lamp, such as the diagnostics, the self-test results and the refusals of the
+commands of the windows, with the telemetry to the main window only, and
+`device-protocol-error`. `window-page` tells the main window, already open,
+which page to show.
+
+### Windows
+
+There are two windows (`windows.rs`): the popup, `popup`, which hides when it
+loses the focus, and the main window, `main`, which opens on demand on one of
+its pages (`Page`) and holds everything else. Each has one file of
+permissions (`capabilities/`), as short as it can be: whatever goes outside
+the app, such as a link or a folder, goes through a command of the backend,
+which keeps the addresses. The menu of the tray (`tray.rs`) says what the
+lamp shows and why, and chooses its color like the popup does. Its items
+change in place; it is built again only when the list of the colors or the
+language changes, since a new menu closes the one that is open. When the main window closes, the preview of the
+editor and the telemetry stop, and a lamp update that still waits for the
+bootloader is cancelled; a flash under way goes on, and the result of one
+that ended is forgotten.
+
+### Log
+
+The backend writes `Disled.log` in the log folder of the app, through the
+`log` crate (`logs.rs`), in local time: the start, the lamp found or lost,
+the calls that begin, the updates, the failures and the panics. The windows
+write nothing there. Whatever happens to that file, the app starts and goes on
+without it.
 
 ### Control
 
-`control.rs` decides what the app sets on the lamp beyond the choices of
-the user: the source the lamp follows, the user or one integration; the
-power-only touch while an integration drives the lamp, kept by a command
-every 3 s; the color of its state, as often as
-[states](plugins/states.md#states) allows, and shown in slot 14 when it is
-a chromaticity of the plugin itself; the color of a call; the alerts of the
-plugins; and the lamp handed back to its own colors, cycle and sensitivity
-when the app quits.
+`control.rs` alone decides which color the lamp has to show. The first of
+these that applies wins:
+
+1. the color that the editor previews, in slot 15;
+2. while the lamp follows a plugin, the color of its state, as often as
+   [states](plugins/states.md#states) allows, and in slot 14 when it is a
+   chromaticity of the plugin itself;
+3. in manual mode, the color of a call, until the call ends or the user
+   chooses a color;
+4. the color of the user: the one last chosen in the app, or with a short
+   touch.
+
+The color of the user is the one that the others give back: at the end of
+the preview or of the call, back to manual mode, and when the app quits or
+restarts for an update.
+Turning the lamp off or on chooses no color. The plugin that the user chose
+stays saved while it is away, turned off or waiting for an approval: the lamp
+goes back to the user, then follows it again once it is back. One made for an
+earlier Disled stays on offer without a color, so that the popup tells that it
+needs an update. Choosing a color or manual mode forgets the plugin, as does
+its removal.
+
+The control also keeps the touch in power-only mode while a plugin
+drives the lamp, with a command every 3 s, sends the alerts of the plugins,
+and hands the lamp back to its own cycle and sensitivity when the app quits.
 Its core, `Control::step`, is pure: it turns an `Input`, such as a STATE of
 the lamp, a choice in the popup, the state of a plugin or the start of a
 call, into effects. `control::input` runs it under a lock, from whatever
-thread, then carries out the effects: commands for the USB worker, the
-heartbeat, the microphone monitor. The host of the plugins works the same
-way: a change leaves what the app must do in an outbox (`plugins/host.rs`),
-which `plugins/mod.rs` carries out.
+thread, and carries out the effects under it too, in their order: commands
+for the USB worker, the heartbeat, the microphone monitor.
+
+### Plugins
+
+One task owns the host of the plugins (`plugins/mod.rs`), so it has no lock.
+It takes, one at a time, the jobs of the rest of the app, the events of the
+local server, what the programs say, and the end of the time of a state. A
+change leaves what the app must do in an outbox, which the task alone empties
+before it takes the next one: the control, the settings, then the answer to
+whoever asked. The views of the windows follow at most every 250 ms. The host
+itself, `plugins/host.rs`, is pure, but for the files that it reads and the
+programs that it starts.
+
+The task never waits. A program that has to stop does so on its own task, and
+tells its end: only then may the same plugin start another. An import, an
+update or a removal takes several jobs, since it waits for that end and moves
+files in between. The plugin is held from the first job to the last: no scan
+of the folder reads it, and its program does not start.
 
 ### Front end
 
-Every window loads the same page, `src/App.vue`, which picks the view of
-its window label and starts the Pinia stores of that view (`src/stores`).
-The stores reach the backend through `src/ipc`, typed commands and events,
-with the types that ts-rs writes from the Rust ones (`src/bindings`). The
-components only render the stores and send intentions, such as "choose
-this color" or "follow this integration". The messages of both languages
-live in `src/locales`, which the backend also reads for the tray and the
-window titles (`i18n.rs`).
+Both windows load the same page, `src/App.vue`, which picks the view of
+its window label. Each Pinia store (`src/stores`) starts at its first use
+in a window. The stores reach the backend through `src/ipc`, typed commands
+and events, with the types that ts-rs writes from the Rust ones
+(`src/bindings`). The components only render the stores and send
+intentions, such as "choose this color" or "follow this plugin". The
+messages of both languages live in `src/locales`, which the backend also
+reads for the tray (`i18n.rs`).
 
 ## Production tool
 

@@ -40,7 +40,7 @@ that a plugin can use the lid as a button, even while the lamp follows it.
 A long press is told by the change it makes.
 
 The power-only mode suits a host that chooses the color, as the desktop app
-does while it follows an integration: a short press changes nothing on the
+does while it follows a plugin: a short press changes nothing on the
 lamp, and a long press still turns it on or off. The lamp goes back to
 normal touch by itself when the USB link leaves the configured state, and
 after 10 s without any command, as when the app stopped without a word. The
@@ -75,7 +75,7 @@ the [auto-off](#auto-off), a touch only keeps the lamp on.
   cannot leave within 500 ms, as when no program reads the lamp, is
   dropped.
 - In `AUTO` mode the notification carries the level currently applied, so
-  the app can show it next to its Auto switch.
+  that a fixed level can start from it.
 - The host can shift the automatic curve ("brighter" or "darker", −50 to
   +50 %). Manual mode ignores it.
 - The host can correct the touch sensitivity, from −50 % to +50 %: a positive
@@ -164,7 +164,7 @@ report.
 
 ## Out of scope
 
-Integrations and calls run in the desktop app, which chooses the lamp color
+Plugins and calls run in the desktop app, which chooses the lamp color
 through the same commands as any host.
 
 ## Test scenarios
@@ -185,17 +185,17 @@ lamp that no program holds open
 7. Leave a phone on the lid for 15 s: one action at 2 s, then the lamp
    ignores the contact. Removing the phone does nothing, and the touch
    works again afterwards.
-8. In the app, switch to manual at 30 %: the lamp dims. Switch back to auto:
-   the level shown next to the switch follows the room light, and the
-   slider sets the correction again.
+8. In the popup, turn **Auto** off and set 30 %: the lamp dims. Turn it on
+   again: the lamp follows the room light, and the slider sets the correction
+   again.
 9. Put the computer to sleep: the lamp turns off and the touch does
    nothing. Wake it up: the previous state comes back.
 10. Plug the lamp into a phone charger: it works on its own and the LED
     current stays at or below 70 mA.
-11. Every change, from the touch or from the app, shows up in the app with
-    an increasing sequence number.
+11. Every change, from the touch or from the app, shows up in the app at
+    once, in the popup and in the icon.
 12. In auto mode, set the brightness correction to +30 % then −30 %: the
-    applied level rises then falls by about that much.
+    level of **Live measurements** rises then falls by about that much.
 13. Run the self-test: four colors, then blue; touch the lid. The result
     shows every check passed, and the lamp is back in its previous state.
 14. In the app, create a custom color and choose it: the lamp shows it.
@@ -204,7 +204,7 @@ lamp that no program holds open
     alternate between them.
 16. Delete the custom color while the lamp shows it: the lamp fades to the
     first color of the cycle.
-17. In the app, follow an integration whose plugin does not read the lamp,
+17. In the app, follow a plugin that does not read the lamp,
     such as Claude Code: short presses do nothing, and a long press still
     turns the lamp off and on. End the app's process without quitting:
     after about 10 s, a short press changes the color again.
@@ -215,9 +215,13 @@ lamp that no program holds open
 20. Set the touch sensitivity to +50 %: a light tap is enough, and a hand
     held 1 cm above the lid can count as a long press. At −50 %, light taps
     often miss.
-21. Quit the app from the popup while the lamp shows a custom color: the
+21. Quit the app from its tray icon while the lamp shows a custom color: the
     lamp fades to green, short presses step through green, orange and red
-    again, and the touch has no sensitivity correction.
+    again, and the touch has no sensitivity correction. Quit during a call,
+    or while the lamp follows a plugin: it takes the color it had
+    before. An update that restarts the app does the same: the app then
+    shows the call or the plugin again, and still gives that color back
+    after it.
 22. Install [the first plugin](plugins/README.md#a-first-plugin) of the
     plugin docs, which reads the presses on the lid, and follow it: each
     short press switches it between Available and Busy, though the lamp
@@ -229,3 +233,9 @@ lamp that no program holds open
     breathes for 15 s, then turns off. Plug the computer back in: the lamp
     turns on in its last color. Unplug it again, and touch the lid during
     the breaths: they stop, the color stays, and the lamp stays on.
+24. Follow a plugin, then go back to manual mode: the lamp takes the
+    color it had before. Turn the plugin off while the lamp follows it,
+    then on: the lamp takes that color, then follows the plugin again.
+25. During a call, hold the lid until the lamp turns off, end the call, wait
+    5 s and hold the lid again: the lamp comes back in its color from before
+    the call.

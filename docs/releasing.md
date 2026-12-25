@@ -216,7 +216,9 @@ The [Disled-plugins](https://github.com/Oui-Dev/Disled-plugins) repository
 publishes the catalog on its own, at every change of its `main`
 ([sharing](plugins/sharing.md)). It signs its index with the catalog key,
 which is not the update key: a leak of the catalog key can sign no app and
-no firmware. The app holds the public half of that key, minisign key
+no firmware. It can however change the plugins of the catalog that people
+have, once they install the update, since one that asks for nothing more keeps
+its approval. The app holds the public half of that key, minisign key
 `474E5F10EC4C34E3`, in `CATALOG_KEY` of
 `app/src-tauri/src/plugins/catalog.rs`, and reads as not signed an index
 that another key signed. A new catalog key thus needs a release of the
