@@ -5,7 +5,6 @@
  */
 #include "alert.h"
 
-#include "disled_assert.h"
 #include "time_utils.h"
 
 /* Perceived brightness range, per mille. */
@@ -20,7 +19,6 @@ _Static_assert(ALERT_PERIOD_MAX_MS < UINT32_MAX / ALERT_COUNT_MAX,
 
 void alert_start(alert_t *alert, uint8_t count, uint16_t period_ms, uint32_t now_ms)
 {
-    DISLED_ASSERT(count > 0u && period_ms > 0u);
     *alert = (alert_t){
         .running = true,
         .count = count,
@@ -69,14 +67,11 @@ bool alert_update(alert_t *alert, uint32_t now_ms, uint16_t *amplitude)
 
 uint16_t alert_level_permille(uint16_t level_permille, uint16_t depth_permille, uint16_t amplitude)
 {
-    const uint32_t level = (level_permille > LEVEL_MAX) ? LEVEL_MAX : level_permille;
-    const uint32_t depth =
-        (depth_permille > ALERT_DEPTH_MAX_PERMILLE) ? ALERT_DEPTH_MAX_PERMILLE : depth_permille;
-    const uint32_t scale = (amplitude > ALERT_AMPLITUDE_MAX) ? ALERT_AMPLITUDE_MAX : amplitude;
-    const uint32_t swing = (depth * scale + ALERT_AMPLITUDE_MAX / 2u) / ALERT_AMPLITUDE_MAX;
-    if (level + depth <= LEVEL_MAX) {
-        return (uint16_t)(level + swing);
+    const uint32_t swing =
+        ((uint32_t)depth_permille * amplitude + ALERT_AMPLITUDE_MAX / 2u) / ALERT_AMPLITUDE_MAX;
+    if ((uint32_t)level_permille + depth_permille <= LEVEL_MAX) {
+        return (uint16_t)(level_permille + swing);
     }
     /* Here level > LEVEL_MAX - depth >= depth >= swing. */
-    return (uint16_t)(level - swing);
+    return (uint16_t)(level_permille - swing);
 }

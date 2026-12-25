@@ -6,12 +6,10 @@
 #include "self_test.h"
 
 #include "color.h"
-#include "disled_assert.h"
 #include "time_utils.h"
 
 void self_test_init(self_test_t *t, const self_test_config_t *config)
 {
-    DISLED_ASSERT(config->color_ms > 0u);
     *t = (self_test_t){ .config = config, .phase = SELF_TEST_IDLE };
 }
 

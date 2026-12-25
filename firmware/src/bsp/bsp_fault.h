@@ -3,7 +3,7 @@
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
- * Fault capture: an exception or a failed assertion saves its cause in the
+ * Fault capture: an exception or an NMI saves its cause in the
  * backup registers, which survive a reset but not a power cycle, for the next
  * boot to report. They also count boots, watchdog resets and faults.
  */
@@ -12,9 +12,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-
-/* mcause of a failed DISLED_ASSERT: 0x0A55nnnn, nnnn = source line. */
-#define BSP_FAULT_ASSERT_CAUSE 0x0A550000u
 
 typedef struct {
     bool valid;

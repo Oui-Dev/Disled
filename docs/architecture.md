@@ -24,12 +24,12 @@ call, the app chooses its color.
 
 | Layer | Path | Depends on | Role |
 |---|---|---|---|
-| Application | `src/app/` | everything below | wiring, scheduling, host protocol, debug commands, tunables |
+| Application | `src/app/` | everything below | wiring, scheduling, alerts and auto-off, host protocol, debug commands, tunables; tested on faked hardware |
 | Diagnostics | `src/diag/` | usb, core | line console over CDC (debug builds) |
 | USB | `src/usb/` | bsp, TinyUSB, core | descriptors, link state, HID queues, CDC stream |
 | Drivers | `src/drivers/` | bsp, SDK | LED PWM, TouchKey, I2C, VEML7700 |
 | Board support | `src/bsp/` | SDK | pin map, clocks, time base, watchdog, unique ID, faults |
-| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test, formatter, assertions |
+| Core | `lib/disled_core/` | C library only | the logic, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test; and the formatter of the debug console |
 
 Only `src/bsp/ch32.h` includes the vendor device header. The core never
 includes an SDK header, so it builds natively and runs under Unity in CI.
@@ -95,13 +95,11 @@ nests.
 - **Watchdog.** The loop feeds the independent watchdog (1 s) only after
   every task has run. The longest task took 0.5 ms when measured during
   development, 1.7 ms on the suspend clock: well within that second.
-- **Faults are reported.** A crash or a failed `DISLED_ASSERT` leaves its
-  cause in the backup registers, then the chip resets. A failed assertion
-  shows as `mcause` 0x0A55nnnn, nnnn being its source line. The next boot
-  reports the fault in `INFO` and in `DIAGNOSTICS`. `DIAGNOSTICS` also
-  counts boots, watchdog resets and faults since power-up, and gives the
-  smallest stack margin (the boot fills the stack with a pattern) and error
-  counters.
+- **Faults are reported.** A crash leaves its cause in the backup registers,
+  then the chip resets. The next boot reports the fault in `INFO` and in
+  `DIAGNOSTICS`. `DIAGNOSTICS` also counts boots, watchdog resets and faults
+  since power-up, and gives the smallest stack margin (the boot fills the
+  stack with a pattern) and error counters.
 - **Crystal failure.** The firmware detects a failed crystal. It then keeps
   USB off, since the clock would be out of tolerance, and still runs the
   lamp locally.
@@ -196,11 +194,11 @@ release of a press that outlived the breaths.
   (mains hum, drift, objects, finger at power-up, hand resting near the
   lid, sensitivity).
 - `test_app_config` checks the shipped configuration (`app_config.c`) the
-  same way: the light tables and the color matrix pass the boot checks,
-  the dimmest level lights every channel of a built-in color, the colors
-  keep to the cap, each built-in color is the drive of its chromaticity,
-  the corners of the gamut light each LED alone, and the touch settings
-  behave on the measured board.
+  same way: the light tables and the color matrix hold what the code relies
+  on without a check at boot, the dimmest level lights every channel of a
+  built-in color, each built-in color is the drive of its chromaticity, the
+  corners of the gamut light each LED alone, and the touch settings behave on
+  the measured board.
 - `pio test -e native_app` runs the application itself, `app.c` and
   `app_host.c`, on faked hardware (`firmware/test/test_app`): scenarios of
   [behavior.md](behavior.md), seen from the host, the lid and the LED.

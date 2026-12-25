@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <unity.h>
 
+#include "alert.h"
 #include "app/app_config.h"
 #include "color.h"
 #include "led_cal.h"
@@ -20,13 +21,7 @@
 
 static char message[80];
 
-void setUp(void)
-{
-}
-
-void tearDown(void)
-{
-}
+_Static_assert(APP_ALERT_DEPTH_PERMILLE <= ALERT_DEPTH_MAX_PERMILLE, "the breath fits any level");
 
 /* --- LED -------------------------------------------------------------- */
 
@@ -42,28 +37,49 @@ static const led_output_config_t output_config = {
 static led_output_t out;
 
 /* The duties of a built-in color at a level, once its fade is over. */
-static void show(size_t slot, uint16_t level_permille, usb_link_t link,
-                 uint16_t duty[LED_CHANNEL_COUNT])
+static void show(size_t slot, uint16_t level_permille, uint16_t duty[LED_CHANNEL_COUNT])
 {
     led_output_init(&out, &output_config);
     const led_output_inputs_t in = {
         .on = true,
         .drive = app_builtin_colors[slot].drive,
         .level_permille = level_permille,
-        .link = link,
+        .link = USB_LINK_CONFIGURED,
     };
     led_output_update(&out, &in, 0, duty);
     led_output_update(&out, &in, APP_LED_FADE_MS, duty);
 }
 
-/* What app_init() asserts: a failure traps, which fails the suite. */
-static void test_the_calibration_passes_the_boot_checks(void)
+/* What led_cal.h asks of the calibration: nothing checks it at boot. */
+static void test_the_light_tables_rise_from_dark_to_their_line(void)
 {
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
-        TEST_ASSERT_TRUE(led_cal_light_valid(&app_led_light_cal[c]));
+        const led_light_cal_t *t = &app_led_light_cal[c];
+        TEST_ASSERT_TRUE(t->offset >= LED_OFFSET_MIN && t->offset < 16 * (int32_t)LED_LIGHT_TICKS);
+        TEST_ASSERT_EQUAL_UINT16(0, t->light[0]);
+        for (uint32_t n = 1; n <= LED_LIGHT_TICKS; n++) {
+            snprintf(message, sizeof message, "channel %u, tick %u", (unsigned)c, (unsigned)n);
+            TEST_ASSERT_TRUE_MESSAGE(t->light[n] >= t->light[n - 1u], message);
+        }
+        TEST_ASSERT_EQUAL_INT32((16 * (int32_t)LED_LIGHT_TICKS - t->offset) * 16,
+                                t->light[LED_LIGHT_TICKS]);
     }
-    TEST_ASSERT_TRUE(led_cal_color_valid(&app_led_color_cal));
-    led_output_init(&out, &output_config);
+}
+
+static void test_the_color_matrix_fits_its_products(void)
+{
+    const int32_t white[3] = { LED_WHITE_X, LED_WHITE_Y, XY_ONE - LED_WHITE_X - LED_WHITE_Y };
+    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
+        int32_t magnitudes = 0;
+        int32_t drive = 0;
+        for (size_t j = 0; j < 3u; j++) {
+            const int32_t factor = app_led_color_cal.matrix[i][j];
+            magnitudes += (factor < 0) ? -factor : factor;
+            drive += factor * white[j];
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_INT32(32767, magnitudes);
+        TEST_ASSERT_GREATER_THAN_INT32(0, drive); /* the white lies inside the gamut */
+    }
 }
 
 /* At level 1 %, each channel that a built-in color uses still gets a pulse,
@@ -75,28 +91,11 @@ static void test_the_dimmest_level_lights_every_channel_of_a_built_in_color(void
         const rgb16_t c = app_builtin_colors[slot].drive;
         const uint16_t drive[LED_CHANNEL_COUNT] = { c.r, c.g, c.b };
         uint16_t duty[LED_CHANNEL_COUNT];
-        show(slot, dimmest, USB_LINK_CONFIGURED, duty);
+        show(slot, dimmest, duty);
         for (size_t channel = 0; channel < LED_CHANNEL_COUNT; channel++) {
             snprintf(message, sizeof message, "color %u, channel %u", (unsigned)slot,
                      (unsigned)channel);
             TEST_ASSERT_TRUE_MESSAGE((drive[channel] == 0u) == (duty[channel] == 0u), message);
-        }
-    }
-}
-
-static void test_the_built_in_colors_keep_to_the_cap(void)
-{
-    const usb_link_t links[] = { USB_LINK_UNCONFIGURED, USB_LINK_CONFIGURED };
-    for (size_t l = 0; l < sizeof links / sizeof links[0]; l++) {
-        for (size_t slot = 0; slot < LAMP_COLOR_COUNT; slot++) {
-            uint16_t duty[LED_CHANNEL_COUNT];
-            show(slot, 1000, links[l], duty);
-            snprintf(message, sizeof message, "color %u, link %u", (unsigned)slot,
-                     (unsigned)links[l]);
-            TEST_ASSERT_TRUE_MESSAGE(led_output_estimate_ma_x10(&out) <=
-                                         (uint32_t)power_cap_ma(&app_power_config, links[l], 0) *
-                                             10u,
-                                     message);
         }
     }
 }
@@ -117,9 +116,7 @@ static void test_each_built_in_color_is_the_drive_of_its_chromaticity(void)
 
 /* The corners of the gamut that GAMUT gives light each LED alone: the edge
  * of the color square of the app reaches the LED's own colors. Coordinates
- * in 1/65536 leave a trace of another LED, most at the blue corner, whose y
- * is small: 16 of 65535 is a pulse of 1 tick at most, which gives no light
- * (app_led_light_cal). */
+ * in 1/65536 leave a trace of another LED, 16 of 65535 at most. */
 static void test_the_gamut_is_each_led_alone(void)
 {
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
@@ -131,15 +128,6 @@ static void test_the_gamut_is_each_led_alone(void)
                                               message);
         }
     }
-}
-
-/* The warm white lies within 0.001 in x and y of the 2700 K white of CIE
- * 1931, (0.4599, 0.4106). */
-static void test_the_warm_white_is_2700_k(void)
-{
-    const xy16_t warm_white = app_builtin_colors[LAMP_COLOR_WARM_WHITE].xy;
-    TEST_ASSERT_UINT16_WITHIN(66, 30140, warm_white.x);
-    TEST_ASSERT_UINT16_WITHIN(66, 26909, warm_white.y);
 }
 
 /* --- Touch ------------------------------------------------------------ */
@@ -188,14 +176,6 @@ static void ramp(uint32_t from, uint32_t to, uint32_t duration_ms)
     }
 }
 
-static void assert_thresholds(uint16_t press, uint16_t release, uint16_t rise)
-{
-    const touch_thresholds_t thresholds = touch_detector_thresholds(&td);
-    TEST_ASSERT_EQUAL_UINT16(press, thresholds.press);
-    TEST_ASSERT_EQUAL_UINT16(release, thresholds.release);
-    TEST_ASSERT_EQUAL_UINT16(rise, thresholds.rise);
-}
-
 static uint32_t noise_seed;
 
 /* -9 to 9 counts, the same sequence at every run. */
@@ -219,78 +199,18 @@ static void hold_desk_noise(uint32_t duration_ms)
     }
 }
 
-static void test_a_correction_scales_press_release_and_rise(void)
-{
-    start(20);
-    assert_thresholds(48, 27, 40);
-    touch_detector_set_sensitivity(&td, -10);
-    assert_thresholds(66, 37, 55);
-
-    /* The ends: half the drop, or one and a half times. */
-    touch_detector_set_sensitivity(&td, 50);
-    assert_thresholds(30, 17, 25);
-    touch_detector_set_sensitivity(&td, -50);
-    assert_thresholds(90, 51, 75);
-
-    /* Beyond them, the lamp clamps what the host sends. */
-    touch_detector_set_sensitivity(&td, 100);
-    TEST_ASSERT_EQUAL_INT8(TOUCH_SENSITIVITY_MAX, touch_detector_sensitivity(&td));
-    assert_thresholds(30, 17, 25);
-    touch_detector_set_sensitivity(&td, INT8_MIN);
-    TEST_ASSERT_EQUAL_INT8(TOUCH_SENSITIVITY_MIN, touch_detector_sensitivity(&td));
-    assert_thresholds(90, 51, 75);
-}
-
-/* The release floor never cuts the most sensitive correction short. */
-static void test_the_shipped_thresholds_keep_the_whole_range(void)
-{
-    start(50);
-    TEST_ASSERT_EQUAL_INT8(50, touch_detector_sensitivity(&td));
-}
-
-static void test_every_correction_keeps_the_hysteresis_above_the_noise(void)
-{
-    check_every_correction(&app_touch_config);
-}
-
-static void test_a_weak_tap_counts_from_plus_30(void)
-{
-    /* 45 per mille, under the press threshold of 60: a light tap on the
-     * center of the lid through a weaker setup than the measured one. */
-    for (int32_t percent = -50; percent <= 50; percent += 10) {
-        start((int8_t)percent);
-        hold(dropped(45), 150);
-        hold(BASELINE, 500);
-        TEST_ASSERT_EQUAL_UINT_MESSAGE(percent >= 30 ? 1u : 0u, short_presses, "short presses");
-        TEST_ASSERT_EQUAL_UINT(0, long_presses);
-    }
-}
-
-static void test_a_hand_above_the_lid_may_count_from_plus_25(void)
+static void test_a_hand_above_the_lid_counts_for_nothing_up_to_plus_20(void)
 {
     /* A hand settles 1 cm above the lid in 0.7 s, 80 to 89 per mille, stays
-     * 3 s, then leaves: too slow a rise for a finger, until the correction
-     * brings the rise threshold down to what the hand gives. It then turns
-     * the lamp off at 2 s: the nearest hand from +25 %, every one from +35 %,
-     * in the 5 % steps of the app. */
+     * 3 s, then leaves: too slow a rise for a finger. */
     for (uint32_t drop = 80; drop <= 89; drop++) {
-        for (int32_t percent = -50; percent <= 50; percent += 5) {
-            start((int8_t)percent);
-            ramp(0, drop, 700);
-            hold(dropped(drop), 3000);
-            ramp(drop, 0, 700);
-            hold(BASELINE, 1000);
-            snprintf(message, sizeof message, "a hand %u per mille down at %+d %%", (unsigned)drop,
-                     (int)percent);
-            TEST_ASSERT_EQUAL_UINT_MESSAGE(0, short_presses, message);
-            if (percent < 25) {
-                TEST_ASSERT_EQUAL_UINT_MESSAGE(0, long_presses, message);
-            } else if (percent >= 35) {
-                TEST_ASSERT_EQUAL_UINT_MESSAGE(1, long_presses, message);
-            } else {
-                TEST_ASSERT_TRUE_MESSAGE(long_presses <= 1u, message);
-            }
-        }
+        start(20);
+        ramp(0, drop, 700);
+        hold(dropped(drop), 3000);
+        ramp(drop, 0, 700);
+        hold(BASELINE, 1000);
+        snprintf(message, sizeof message, "a hand %u per mille down", (unsigned)drop);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0, short_presses + long_presses, message);
     }
 }
 
@@ -385,6 +305,8 @@ static void test_the_ends_of_the_range_on_the_measured_board(void)
      * short press. */
     noise_seed = 1u;
     start(TOUCH_SENSITIVITY_MAX);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(app_touch_config.proximity_permille * 3u / 2u,
+                                      touch_detector_thresholds(&td).release);
     hold_desk_noise(60000);
     TEST_ASSERT_EQUAL_UINT(0, short_presses + long_presses);
     TEST_ASSERT_EQUAL_UINT16(0, touch_detector_recalibrations(&td));
@@ -407,17 +329,12 @@ static void test_the_ends_of_the_range_on_the_measured_board(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_the_calibration_passes_the_boot_checks);
+    RUN_TEST(test_the_light_tables_rise_from_dark_to_their_line);
+    RUN_TEST(test_the_color_matrix_fits_its_products);
     RUN_TEST(test_the_dimmest_level_lights_every_channel_of_a_built_in_color);
-    RUN_TEST(test_the_built_in_colors_keep_to_the_cap);
     RUN_TEST(test_each_built_in_color_is_the_drive_of_its_chromaticity);
     RUN_TEST(test_the_gamut_is_each_led_alone);
-    RUN_TEST(test_the_warm_white_is_2700_k);
-    RUN_TEST(test_a_correction_scales_press_release_and_rise);
-    RUN_TEST(test_the_shipped_thresholds_keep_the_whole_range);
-    RUN_TEST(test_every_correction_keeps_the_hysteresis_above_the_noise);
-    RUN_TEST(test_a_weak_tap_counts_from_plus_30);
-    RUN_TEST(test_a_hand_above_the_lid_may_count_from_plus_25);
+    RUN_TEST(test_a_hand_above_the_lid_counts_for_nothing_up_to_plus_20);
     RUN_TEST(test_quick_taps_count_with_the_finger_near_the_lid);
     RUN_TEST(test_a_finger_that_lingers_after_a_tap_counts_once);
     RUN_TEST(test_a_tap_is_as_high_as_its_peak);

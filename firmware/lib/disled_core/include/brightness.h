@@ -54,8 +54,7 @@ typedef struct {
 
 void brightness_init(brightness_t *b, const brightness_config_t *config);
 
-/* The automatic level times (100 + bias) / 100, within 1 to 1000. The bias is
- * clamped to the BRIGHTNESS_BIAS_ limits, and manual mode ignores it. */
+/* The automatic level times (100 + bias) / 100, 1000 at most. */
 void brightness_set_auto_bias(brightness_t *b, int8_t bias_percent);
 int8_t brightness_auto_bias(const brightness_t *b);
 
@@ -74,8 +73,5 @@ uint16_t brightness_level_permille(const brightness_t *b, brightness_mode_t mode
 /* The same in percent, rounded. */
 uint8_t brightness_level_percent(const brightness_t *b, brightness_mode_t mode,
                                  uint8_t manual_percent);
-
-/* The curve of the automatic level, without the filter. */
-uint16_t brightness_curve_permille(const brightness_config_t *config, uint32_t lux_milli);
 
 #endif /* DISLED_BRIGHTNESS_H */

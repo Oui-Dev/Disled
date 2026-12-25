@@ -7,7 +7,6 @@
 
 #include "bsp.h"
 #include "ch32.h"
-#include "disled_assert.h"
 
 /* Backup registers (16 bits each, cleared by a power cycle):
  *   DATAR1     FAULT_MAGIC while a fault is waiting to be reported
@@ -111,12 +110,3 @@ void bsp_fault_handler(void)
 
 void HardFault_Handler(void) __attribute__((alias("bsp_fault_handler")));
 void NMI_Handler(void) __attribute__((alias("bsp_fault_handler")));
-
-/* Failed DISLED_ASSERT, in release and debug builds alike: the fault is
- * reported at the next boot (INFO, DIAGNOSTICS, console). */
-void disled_assert_failed(uint32_t line)
-{
-    __disable_irq();
-    record_and_reset(BSP_FAULT_ASSERT_CAUSE | (line & 0xFFFFu),
-                     (uint32_t)(uintptr_t)__builtin_return_address(0), 0);
-}

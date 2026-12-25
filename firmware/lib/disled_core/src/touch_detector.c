@@ -319,23 +319,9 @@ void touch_detector_consume(touch_detector_t *td)
 
 void touch_detector_set_sensitivity(touch_detector_t *td, int8_t percent)
 {
-    const touch_config_t *cfg = td->config;
-    int32_t bounded = percent;
-    if (bounded < TOUCH_SENSITIVITY_MIN) {
-        bounded = TOUCH_SENSITIVITY_MIN;
-    } else if (bounded > TOUCH_SENSITIVITY_MAX) {
-        bounded = TOUCH_SENSITIVITY_MAX;
-    }
-    /* Only a positive correction lowers the release. It stays half a band above
-     * the proximity band, itself just above the idle noise, so that a press
-     * always ends once the finger leaves. */
-    const uint32_t release_floor = cfg->proximity_permille + cfg->proximity_permille / 2u;
-    while (bounded > 0 && corrected(cfg->release_permille, bounded) < release_floor) {
-        bounded--;
-    }
-    td->sensitivity = (int8_t)bounded;
+    td->sensitivity = percent;
     if (td->state != TOUCH_STATE_PRESSED) {
-        td->sensitivity_applied = td->sensitivity;
+        td->sensitivity_applied = percent;
     }
 }
 

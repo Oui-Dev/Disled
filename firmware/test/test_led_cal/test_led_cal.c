@@ -256,10 +256,6 @@ void setUp(void)
     tables[4].light[N] = (uint16_t)((16u * N + 1024u) * 16u);
 }
 
-void tearDown(void)
-{
-}
-
 static uint32_t span_of(const led_light_cal_t *t, uint16_t full)
 {
     return (uint32_t)((int32_t)full - t->offset);
@@ -287,30 +283,6 @@ static uint32_t table_end_light(const led_light_cal_t *t, uint16_t full)
     return light_of_lu(t, (uint32_t)t->light[N] * 16u, full);
 }
 
-static void test_tables_of_the_tests_are_valid(void)
-{
-    for (size_t i = 0; i < TABLE_COUNT; i++) {
-        TEST_ASSERT_TRUE_MESSAGE(led_cal_light_valid(&tables[i]), table_names[i]);
-    }
-}
-
-static void test_light_mixes_the_ticks_and_follows_the_line_beyond(void)
-{
-    const led_light_cal_t *t = &tables[0];
-    for (uint32_t n = 0; n < N; n++) {
-        const uint32_t a = (uint32_t)t->light[n] * 16u;
-        const uint32_t b = (uint32_t)t->light[n + 1u] * 16u;
-        TEST_ASSERT_EQUAL_UINT32(a, led_cal_light(t, (uint16_t)(n * 16u)));
-        /* Dithered: 5 periods in 16 one tick longer. */
-        TEST_ASSERT_EQUAL_UINT32(a + (b - a) * 5u / 16u,
-                                 led_cal_light(t, (uint16_t)(n * 16u + 5u)));
-    }
-    /* Beyond the table, 256 LU per sub-tick, the long pulses gaining 200. */
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)t->light[N] * 16u, led_cal_light(t, 16u * N));
-    TEST_ASSERT_EQUAL_UINT32((16u * N + 1u + 200u) * 256u, led_cal_light(t, 16u * N + 1u));
-    TEST_ASSERT_EQUAL_UINT32((FULL + 200u) * 256u, led_cal_light(t, FULL));
-}
-
 static void test_dark_and_full_light(void)
 {
     for (size_t i = 0; i < TABLE_COUNT; i++) {
@@ -327,10 +299,10 @@ static void test_light_nearer_to_dark_than_to_the_first_light_gives_no_pulse(voi
     for (size_t i = 0; i < TABLE_COUNT; i++) {
         const led_light_cal_t *t = &tables[i];
         uint32_t first = 1; /* the shortest duty that gives light */
-        while (led_cal_light(t, (uint16_t)first) == 0u) {
+        while (light_of_duty(t, first) == 0u) {
             first++;
         }
-        const uint32_t first_lu = led_cal_light(t, (uint16_t)first);
+        const uint32_t first_lu = light_of_duty(t, first);
         /* No pulse of the dead zone either, which would give no light. */
         const uint32_t dark = light_of_lu(t, (first_lu - 1u) / 2u, FULL);
         TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, led_cal_duty(t, dark, FULL), table_names[i]);
@@ -349,7 +321,7 @@ static void assert_round_trip(const led_light_cal_t *t, const char *name, uint16
 {
     uint32_t before = 0;
     for (uint32_t d = 0; d <= full; d++) {
-        const uint32_t lu = led_cal_light(t, (uint16_t)d);
+        const uint32_t lu = light_of_duty(t, d);
         if (d == 0u || lu > before) {
             const uint32_t light = light_of_lu(t, lu, full);
             const uint16_t back = led_cal_duty(t, light, full);
@@ -404,18 +376,18 @@ static void assert_nearest(const led_light_cal_t *t, const char *name, uint32_t 
 {
     const uint32_t lu = lu_of_light(t, light, full);
     const uint16_t d = led_cal_duty(t, light, full);
-    const uint32_t shown = led_cal_light(t, d);
+    const uint32_t shown = light_of_duty(t, d);
     const int64_t miss = distance(shown, lu);
     uint32_t up = d + 1u;
-    while (up <= full && led_cal_light(t, (uint16_t)up) == shown) {
+    while (up <= full && light_of_duty(t, up) == shown) {
         up++;
     }
     uint32_t down = d;
-    while (down > 0u && led_cal_light(t, (uint16_t)(down - 1u)) == shown) {
+    while (down > 0u && light_of_duty(t, down - 1u) == shown) {
         down--;
     }
-    if ((up <= full && distance(led_cal_light(t, (uint16_t)up), lu) < miss) ||
-        (down > 0u && distance(led_cal_light(t, (uint16_t)(down - 1u)), lu) < miss)) {
+    if ((up <= full && distance(light_of_duty(t, up), lu) < miss) ||
+        (down > 0u && distance(light_of_duty(t, down - 1u), lu) < miss)) {
         FAIL_AT("%s: %u LU gives duty %u, %u LU", name, (unsigned)lu, d, (unsigned)shown);
     }
 }
@@ -466,40 +438,6 @@ static void test_excess_bounds_the_duty_above_the_light(void)
     }
 }
 
-static void test_light_valid_rejects_a_broken_table(void)
-{
-    /* Still never decreasing, the creeping table starting at 1. */
-    led_light_cal_t t = tables[1];
-    t.light[0] = 1;
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-
-    t = tables[0];
-    t.light[40] = (uint16_t)(t.light[39] - 1u);
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-
-    /* The last entry meets the line beyond, to the unit. */
-    t = tables[0];
-    t.light[N]++;
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-    t.light[N] = (uint16_t)(t.light[N] - 2u);
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-}
-
-static void test_light_valid_bounds_the_offset(void)
-{
-    led_light_cal_t t = make_table(4, 40, LED_OFFSET_MIN);
-    TEST_ASSERT_TRUE(led_cal_light_valid(&t));
-    t = make_table(4, 40, (int16_t)(LED_OFFSET_MIN - 1));
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-
-    /* Up to a single sub-tick of light at the end of the table. */
-    t = make_table(127, 128, (int16_t)(16u * N - 1u));
-    TEST_ASSERT_EQUAL_UINT16(16, t.light[N]);
-    TEST_ASSERT_TRUE(led_cal_light_valid(&t));
-    t = make_table(127, 128, (int16_t)(16u * N));
-    TEST_ASSERT_FALSE(led_cal_light_valid(&t));
-}
-
 static void test_a_flat_stretch_gives_its_shortest_pulse(void)
 {
     /* Ticks 29 to 31 give the same light: their light comes back as 29
@@ -507,22 +445,8 @@ static void test_a_flat_stretch_gives_its_shortest_pulse(void)
     led_light_cal_t t = tables[0];
     t.light[30] = t.light[29];
     t.light[31] = t.light[29];
-    TEST_ASSERT_TRUE(led_cal_light_valid(&t));
     TEST_ASSERT_EQUAL_UINT16(29u * 16u,
                              led_cal_duty(&t, light_of_lu(&t, t.light[29] * 16u, FULL), FULL));
-}
-
-static void test_color_valid_guards_the_products(void)
-{
-    TEST_ASSERT_TRUE(led_cal_color_valid(&cal));
-
-    led_color_cal_t c = cal;
-    c.matrix[0][1] = (int16_t)(c.matrix[0][1] - 1); /* the red row at 32768 */
-    TEST_ASSERT_FALSE(led_cal_color_valid(&c));
-
-    c = cal;
-    c.matrix[2][2] = 800; /* the blue row below 0 for D65: the white outside the gamut */
-    TEST_ASSERT_FALSE(led_cal_color_valid(&c));
 }
 
 int main(void)
@@ -534,17 +458,12 @@ int main(void)
     RUN_TEST(test_a_primary_lights_its_led_alone);
     RUN_TEST(test_a_color_outside_the_gamut_takes_the_least_white);
     RUN_TEST(test_drive_matches_an_exact_reference);
-    RUN_TEST(test_tables_of_the_tests_are_valid);
-    RUN_TEST(test_light_mixes_the_ticks_and_follows_the_line_beyond);
     RUN_TEST(test_dark_and_full_light);
     RUN_TEST(test_light_nearer_to_dark_than_to_the_first_light_gives_no_pulse);
     RUN_TEST(test_duty_comes_back_from_its_light);
     RUN_TEST(test_duty_never_decreases_with_the_light);
     RUN_TEST(test_duty_gives_the_nearest_light);
     RUN_TEST(test_excess_bounds_the_duty_above_the_light);
-    RUN_TEST(test_light_valid_rejects_a_broken_table);
-    RUN_TEST(test_light_valid_bounds_the_offset);
     RUN_TEST(test_a_flat_stretch_gives_its_shortest_pulse);
-    RUN_TEST(test_color_valid_guards_the_products);
     return UNITY_END();
 }
