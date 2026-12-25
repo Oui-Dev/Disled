@@ -68,6 +68,14 @@ impl Station {
             Some(flasher) => {
                 println!("  Plug the board in with BOOT held.");
                 wait_for_bootloader(&mut self.api, flasher)?;
+                // The board is in its bootloader, so a lamp on USB is another one.
+                if lamp::present(&mut self.api) {
+                    return Err("another lamp is plugged in: unplug it, \
+                                then start this board again"
+                        .into());
+                }
+                // The file may have changed: a session lasts for hours.
+                crate::load_firmware(&self.firmware.path, self.firmware.version.is_none())?;
                 print!("  Flashing: ");
                 let flashed = flasher.flash(&self.firmware.path, show_stage);
                 println!(); // ends the line of the stages, failed or not
