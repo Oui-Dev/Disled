@@ -182,7 +182,7 @@ static void cmd_watch(int argc, char **argv)
         return;
     }
     s_watch_period_ms = period;
-    s_watch_next_ms = 0;
+    s_watch_next_ms = bsp_time_ms();
     console_printf("raw value baseline delta(permille) state | lux count level | mA\r\n");
 }
 
