@@ -18,17 +18,10 @@ Third-party code keeps its own license:
   with it. Its license and notice are in
   `app/src-tauri/third-party/wchisp`, and its source is attached to every
   app release.
-- **Montserrat** (the font of the desktop app, bundled from Google Fonts
-  when the app is built): SIL Open Font License 1.1, The Montserrat Project
-  Authors.
+- **Geist** (the font of the desktop app, bundled from Google Fonts when the
+  app is built): SIL Open Font License 1.1, The Geist Project Authors.
 - **Lucide** (the icons of the desktop app, bundled from the
   `@iconify-json/lucide` package): ISC, Lucide Contributors.
-- **hyphen** (the hyphenation of the color names in the desktop app,
-  bundled from the `hyphen` package): ISC, Yevhen Tiurin. Its patterns come
-  from the hyph-utf8 project: the French ones under the MIT license, Daniel
-  Flipo, Bernard Gaulle and Arthur Reutenauer; the American English ones
-  under the terms of Gerard D.C. Kuiken, which allow copying and
-  distribution provided the copyright notice and these terms are preserved.
 
 ## Software notice
 
@@ -63,7 +56,8 @@ software?"). The optional sentence that requires shipping the library
 source is left out, because the redistribution terms of the WCH SDK are
 not clear.
 
-Every source file points to this permission with a header like:
+Every source file of the firmware points to this permission with a header
+like:
 
 ```
 SPDX-License-Identifier: GPL-3.0-or-later
@@ -86,4 +80,4 @@ published until then carry it too. A normal firmware update moves them to
 knows it. The production tool ([docs/production.md](docs/production.md))
 accepts `1209:0001` until the first release whose firmware uses
 `1209:D1ED`, and refuses it from that release on. Debug builds keep
-`1209:0002` for good: they serve private testing only and never ship.
+`1209:0002` for good: they are for development and testing.

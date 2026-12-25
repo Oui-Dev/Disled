@@ -1,391 +1,576 @@
 {
   "common": {
     "settings": "Settings",
-    "back": "Back",
     "quit": "Quit",
     "cancel": "Cancel",
     "close": "Close",
     "save": "Save",
     "copy": "Copy",
-    "copied": "Copied"
-  },
-  "status": {
-    "noLamp": "No lamp connected",
-    "connecting": "Connecting…",
-    "connected": "Lamp connected",
-    "needsUpdate": "Lamp needs an update"
+    "copied": "Copied",
+    "version": "Disled {version}",
+    "pages": "Pages",
+    "updates": "{n} update available | {n} updates available",
+    "withoutDisled": {
+      "windows": "Without Disled, the lamp turns off.",
+      "other": "Without Disled, the lamp goes back to its original colors."
+    }
   },
   "popup": {
-    "lampPage": "Lamp"
-  },
-  "lamp": {
-    "unplugged": "Plug the lamp into this computer. The settings below will apply to it.",
+    "on": "Lamp on",
+    "mode": {
+      "label": "Who chooses the color",
+      "manual": "Manual",
+      "integration": "Plugin"
+    },
     "colors": {
-      "legend": "Lamp color",
-      "title": "Color",
-      "off": "Off",
-      "green": "Available",
-      "orange": "Busy",
-      "red": "Do not disturb",
-      "warm_white": "Soft light",
-      "more": "More",
-      "moreLabel": "More colors",
-      "moreCurrent": "More colors, current: {name}"
+      "label": "Lamp color",
+      "new": "New"
     },
-    "brightness": {
-      "title": "Brightness",
-      "auto": "Auto",
-      "darker": "Darker",
-      "brighter": "Brighter",
-      "correctionLabel": "Automatic brightness correction",
-      "fixed": "Fixed level",
-      "follows": "Follows the room light",
-      "correction": "correction {value}",
-      "noCorrection": "no correction"
-    }
-  },
-  "modes": {
-    "label": "The lamp follows",
-    "button": "The lamp follows: {source}",
-    "manual": "Manual",
-    "manualHint": "You choose the color.",
-    "integrations": "Integrations",
-    "pluginTag": "plugin",
-    "manage": "Manage integrations",
-    "on": "On: follows {name}",
-    "turnOn": "Turn on: follow {name}",
-    "clickToTurnOn": "Click to turn on",
-    "since": "since {time}"
-  },
-  "calls": {
-    "title": "Calls",
-    "manualOnly": "Manual mode only",
-    "mic": "Microphone in use",
-    "during": "During a call:",
-    "colorLabel": "Color during a call: {name}",
-    "popoverTitle": "During a call",
-    "popoverLabel": "Color during a call",
-    "inCall": "In a call",
-    "then": "· then {name}",
-    "detected": "Call detected by the microphone",
-    "micPrefix": "Microphone in use:"
-  },
-  "integrations": {
-    "noEvent": "No event received",
-    "title": "Integrations",
-    "subtitle": "They come from your plugins.",
-    "openFolder": "Open the plugins folder",
-    "import": "Import a plugin",
-    "list": "Plugins",
-    "details": "Details",
-    "empty": "No plugins",
-    "enable": "Enable {name}",
-    "on": "Enabled",
-    "off": "Disabled",
-    "driving": "Drives the lamp",
-    "new": "New: needs review",
-    "unreadable": "{file} unreadable",
-    "noEventYet": "No event received yet.",
-    "lastEvent": "Last event received {ago} ago: {state}.",
-    "lastEventNoState": "Last event received {ago} ago.",
-    "ago": {
-      "seconds": "{n} s",
-      "minutes": "{n} min",
-      "hours": "{n} h"
-    },
-    "newDetail": "New: read what it will be able to do before enabling it.",
-    "meta": "Plugin {version} · by {author}",
-    "install": "Installation",
-    "noteSource": "Plugin note",
-    "filled": "{address} and {token} filled in by Disled",
-    "address": "address",
-    "token": "token",
-    "blockLabel": "Block to add to {file}",
-    "neverEdits": "Disled never changes the settings of {name}: you paste this block yourself.",
-    "installed": "Installed: {name} sends its events.",
-    "reviewNote": "See the note again",
-    "can": "What this plugin can do",
-    "perm": {
-      "process": "Run a program on this computer, with your permissions: {command}",
-      "color": "Choose the lamp color, when the lamp follows it",
-      "alert": "Show an alert on the lamp",
-      "lamp": "Know the color and brightness of the lamp, and when you touch it",
-      "events": "Receive events from {name}, locally",
-      "nothingElse": "Nothing else: no program, no Internet"
-    },
-    "colors": "Colors",
-    "colorsHint": "When the lamp follows {name}:",
-    "ownColor": "Plugin color",
-    "tokenOwn": "This plugin’s own token",
-    "regenerate": "Regenerate the token",
-    "remove": "Remove the plugin",
-    "approve": {
-      "title": "Enable “{name}”?",
-      "meta": "Plugin {version} · by {author} · found in the plugins folder",
-      "can": "This plugin will be able to:",
-      "trust": "Only enable plugins from people you trust. If this plugin’s files change, Disled will ask you again.",
-      "action": "Enable"
-    },
-    "regenerateConfirm": {
-      "title": "Regenerate the token for “{name}”?",
-      "text": "The old token will stop working. You will have to copy the block from the installation note again.",
-      "action": "Regenerate"
-    },
-    "removeConfirm": {
-      "title": "Remove “{name}”?",
-      "text": "Its folder will be deleted, with its token.",
-      "action": "Remove"
-    },
-    "status": {
-      "modified": "Changed: needs review",
-      "failed": "Stopped after several errors",
-      "running": "Running",
-      "stopped": "The program stopped.",
-      "notFound": "Program not found: {program}",
-      "portTaken": "Port {port} is taken by another program."
-    },
-    "importFailed": "Import rejected",
-    "tabs": {
-      "installed": "Installed",
-      "catalog": "Catalog"
-    },
-    "catalog": {
-      "label": "Plugins of the catalog",
-      "intro": "Plugins that the Disled project reviews at every version. Once installed, each one asks for your approval, as any plugin does.",
-      "loading": "Reading the catalog…",
-      "empty": "The catalog has no plugin for this version of Disled yet.",
-      "retry": "Try again",
-      "meta": "{version} · by {author}",
-      "install": "Install",
-      "update": "Update to {version}",
-      "installed": "Installed",
-      "source": "Sources",
-      "sourceLabel": "Sources of {name}, on GitHub",
-      "cap": {
-        "run": "Runs a program",
-        "runs": "Runs {program}",
-        "color": "Lamp color",
-        "alert": "Alerts",
-        "lamp": "Reads the lamp",
-        "events": "Events from {name}"
-      },
-      "error": {
-        "network": "Cannot reach the catalog. Check the connection to the Internet. Error: {detail}",
-        "signature": "The catalog is not signed with its key: Disled shows none of it.",
-        "index": "This version of Disled cannot read the catalog: update the app.",
-        "missing": "The catalog no longer lists this plugin.",
-        "mismatch": "The download does not match the catalog: nothing was installed.",
-        "unreadable": "The plugin cannot be installed: {reason}"
+    "integrations": {
+      "label": "Plugin that the lamp follows",
+      "since": "{state}, since {time}",
+      "nothing": "Nothing to show for now",
+      "add": "Add",
+      "empty": {
+        "action": "See the plugins"
       }
     },
-    "reason": {
-      "missing": "No plugin.json file.",
-      "io": "Cannot read or write the files of the plugin.",
-      "json": "Invalid JSON, line {line}.",
-      "field": "Missing field: {field}.",
-      "invalid": "Invalid field: {field}.",
-      "api": "Unsupported API version: {api}.",
-      "id": "The ID does not match the folder name.",
-      "link": "Symbolic link not allowed: {path}.",
-      "size": "Plugin too large.",
-      "path": "Path not allowed in the archive: {path}."
+    "brightness": {
+      "level": "Brightness",
+      "correction": "Automatic brightness correction",
+      "auto": "Auto",
+      "autoLabel": "Automatic brightness"
+    },
+    "calls": {
+      "title": "Calls",
+      "open": "Settings of the calls",
+      "change": "Change color during a call",
+      "during": "“{name}” during a call",
+      "inCall": "In a call",
+      "kept": "In a call · your color is kept",
+      "paused": "Calls on hold",
+      "pausedText": "They count in Manual mode",
+      "unavailable": "Needs macOS 14.2 or later"
+    },
+    "noLamp": {
+      "not_found": {
+        "title": "Plug it in to this computer with a USB‑C cable.",
+        "first": "Try another cable: some only charge.",
+        "second": "Plug it straight into the computer, or into a powered hub."
+      },
+      "refused": {
+        "title": "Unplug the lamp, then plug it back in.",
+        "first": "Close the other programs that may use it.",
+        "second": "Install the Disled package, which gives access to the lamp."
+      },
+      "guide": "Troubleshooting guide"
+    },
+    "update": {
+      "install": "Install {version}",
+      "installing": "Installing {progress}",
+      "check": "Check now",
+      "lamp": "Update the lamp",
+      "older": "Update",
+      "follow": "See",
+      "failed": "The update failed",
+      "checkFailed": "The check failed",
+      "retry": "Try again"
+    },
+    "welcome": {
+      "ready": "Your lamp is ready",
+      "green": "It is green: “{name}”",
+      "autostart": "Start Disled when I log in",
+      "calls": "“{name}” when an app uses the microphone",
+      "start": "Let’s go",
+      "place": {
+        "windows": {
+          "title": "Disled stays here, near the clock",
+          "text": "Click this square to change the color. If it hides behind the ^ arrow, drag it onto the taskbar."
+        },
+        "darwin": {
+          "title": "Disled stays here, in the menu bar",
+          "text": "Click this square to change the color."
+        },
+        "linux": {
+          "title": "Disled stays here, in the tray",
+          "text": "Open the menu of its icon to change the color."
+        }
+      }
     }
   },
-  "settings": {
+  "general": {
+    "title": "General",
+    "update": {
+      "available": "Disled {version} is available",
+      "restarts": "The app restarts, the lamp keeps its color.",
+      "waits": "Available after the update of the lamp.",
+      "install": "Install",
+      "installing": "Installing Disled {version}",
+      "failed": "Disled {version} could not be installed",
+      "retry": "Try again"
+    },
     "autostart": "Start Disled when I log in",
-    "checkUpdates": "Check for updates every day",
-    "colorMode": "Appearance",
-    "colorModes": {
+    "check": {
+      "daily": "Check for updates every day",
+      "now": "Check now",
+      "running": "Checking…",
+      "last": "Last checked {day} at {time}",
+      "upToDate": "Up to date · last checked {day} at {time}",
+      "failed": "The check failed: {detail}",
+      "lampFailed": "The check of the lamp firmware failed: {detail}"
+    },
+    "calls": {
+      "label": "Change color during a call",
+      "hint": "When an app uses the microphone. Disled listens to nothing.",
+      "unavailable": "Needs macOS 14.2 or later.",
+      "color": "Color during a call"
+    },
+    "appearance": {
+      "label": "Appearance",
       "system": "System",
       "light": "Light",
       "dark": "Dark"
     },
-    "language": "Language",
-    "systemLanguage": "System",
-    "diagnostics": "Open diagnostics",
-    "versions": "App {app} · lamp firmware {firmware}",
-    "more": "More actions",
-    "touch": {
-      "title": "Touch sensitivity",
-      "less": "Less sensitive",
-      "more": "More sensitive",
-      "label": "Touch sensitivity correction",
-      "hint": "Calibrated by the lamp"
+    "language": {
+      "label": "Language",
+      "system": "System"
+    },
+    "help": {
+      "label": "Help",
+      "hint": "To report a problem, Disled opens GitHub and copies a report: paste it in your message.",
+      "guide": "User guide",
+      "report": "Report a problem"
     }
   },
-  "updates": {
-    "install": "Install and restart",
-    "updateLamp": "Update",
-    "check": "Check for updates",
-    "downloading": "Downloading {version}… {progress}",
-    "checking": "Checking for updates…",
-    "error": "Update error: {detail}",
-    "available": "Disled {version} is available.",
-    "upToDate": "Up to date (checked {date}).",
-    "lampError": "Lamp firmware check error: {detail}",
-    "lampAvailable": "Lamp firmware {version} is available.",
-    "lampAfterApp": "Lamp firmware {version} is available. Install Disled {app} first.",
-    "reinstall": "Reinstall the firmware",
-    "reinstallHint": "Any version. The lamp has to be opened.",
-    "toApp": "Update to {version}"
+  "touch": {
+    "title": "Touch",
+    "following": "The lamp follows {name}: a short touch does not change its color.",
+    "short": {
+      "title": "Short touch",
+      "hint": "Each touch on the lid goes to the next color, then back to the first one.",
+      "up": "Move {name} up",
+      "down": "Move {name} down",
+      "remove": "Remove {name}",
+      "last": "The lamp keeps at least one color",
+      "add": "Add a color",
+      "moved": "{name}: {rank} of {total}",
+      "removed": "{name} removed"
+    },
+    "long": {
+      "title": "Touch of 2 seconds",
+      "hint": "Turns the lamp off, or back on."
+    },
+    "sensitivity": {
+      "title": "Sensitivity",
+      "label": "Touch sensitivity",
+      "less": "Less sensitive",
+      "more": "More sensitive",
+      "reset": "Reset",
+      "hint": "The lamp adjusts itself. Change this only if touches are missed: set too high, a hand above the lid can turn it off."
+    },
+    "alone": "Plugged in without Disled, on a charger for instance, the lamp follows its own order: green, orange, red."
   },
-  "diagnostics": {
-    "connected": "Connected",
-    "firmware": "Firmware {version}",
-    "debugBuild": "debug build",
-    "serial": "Serial {serial}",
-    "resetCause": "Reset cause: {cause}",
-    "restart": "Restart",
-    "restartTitle": "Restart the lamp firmware?",
-    "restartDescription": "The lamp restarts and comes back green in a few seconds.",
-    "crashed": "The firmware crashed before its last restart: {fault}.",
-    "assertion": "assertion failed at line {line}, called from {caller}",
-    "trap": "mcause {mcause}, mepc {mepc}",
-    "trapValue": "mcause {mcause}, mepc {mepc}, mtval {mtval}",
-    "lamp": "Lamp",
-    "waiting": "Waiting for the lamp…",
-    "state": "State #{seq} · last change: {source} · USB {link}",
-    "noLamp": "No lamp connected."
+  "lamp": {
+    "title": "Maintenance",
+    "status": {
+      "connected": "Lamp connected",
+      "disconnected": "Not connected",
+      "manual": "You choose the color",
+      "call": "In a call · then {name}",
+      "since": "{integration}, since {time}",
+      "nothing": "{integration} · nothing to show for now",
+      "off": "Off",
+      "comesBack": "Comes back on as “{name}”",
+      "stillFollows": "Still follows {integration}",
+      "searching": "Looking for the lamp…",
+      "updating": {
+        "name": "Updating the lamp",
+        "reason": "Leave it plugged in."
+      },
+      "preview": {
+        "name": "Preview",
+        "reason": "A color being edited"
+      },
+      "not_found": {
+        "name": "No lamp",
+        "reason": "Disled is looking for it…"
+      },
+      "refused": {
+        "name": "Lamp out of reach",
+        "reason": "Disled sees the lamp but cannot open it."
+      },
+      "older": {
+        "name": "Lamp needs an update",
+        "reason": "Its firmware is too old for Disled."
+      },
+      "newer": {
+        "name": "Lamp too new",
+        "reason": "Update Disled."
+      }
+    },
+    "colors": {
+      "green": "Available",
+      "orange": "Busy",
+      "red": "Do not disturb",
+      "warm_white": "Soft light"
+    },
+    "look": "Look again",
+    "guide": "Troubleshooting guide",
+    "offer": {
+      "title": "Firmware {version} is available",
+      "text": "About a minute. You will open the lamp: every step is shown.",
+      "older": "Its firmware is too old for Disled. You will open the lamp: every step is shown.",
+      "action": "Update",
+      "appFirst": "Install Disled {version} first: the firmware may need it.",
+      "showApp": "See the update",
+      "app": "Update Disled",
+      "checking": "Looking for a firmware…",
+      "none": "No firmware to install.",
+      "error": "No firmware found: {detail}"
+    },
+    "firmware": {
+      "title": "Firmware {version}",
+      "serial": "Serial number {serial}",
+      "debug": "debug build",
+      "noLamp": "Install a firmware",
+      "noLampText": "Even on a lamp that no longer starts."
+    },
+    "install": {
+      "open": "Install another version…",
+      "choose": "Choose a version…",
+      "title": "Install a firmware",
+      "text": "You will open the lamp: every step is shown. It takes about a minute, with the lamp plugged in to this computer.",
+      "version": "Version",
+      "recommended": "Recommended",
+      "current": "Current",
+      "notes": "Release notes",
+      "install": "Install {version}",
+      "reinstall": "Reinstall {version}"
+    },
+    "update": {
+      "board": "The board from above, its USB-C socket at the top. BOOT is in the middle of the left edge, RESET at the bottom, a little to the left.",
+      "versions": "Firmware {from} → {to}",
+      "steps": {
+        "label": "Steps of the update",
+        "download": "Download",
+        "open": "Open the lamp",
+        "install": "Install",
+        "close": "Close it again",
+        "done": "done",
+        "stopped": "stopped here"
+      },
+      "title": {
+        "downloading": "Downloading the firmware",
+        "waiting_for_bootloader": "Open the lamp",
+        "driver_missing": "Install the Windows driver",
+        "no_permission": "Disled cannot open the lamp",
+        "several_bootloaders": "Unplug the other devices",
+        "other_chip": "This is not the lamp",
+        "flashing": "Do not unplug the lamp",
+        "waiting_for_lamp": "Do not unplug the lamp",
+        "done": "Done",
+        "failed": "The update stopped"
+      },
+      "downloading": "Firmware {version}",
+      "downloadingText": "Disled also checks its signature. Keep the lamp plugged in.",
+      "lift": "Pinch the cube on its ribbed sides and lift it. A wire joins it to the board: go gently.",
+      "buttons": "Hold {boot}, press {reset} once, then release {boot}.",
+      "waiting": "Waiting for the lamp. The rest is automatic.",
+      "resumes": "The update then resumes on its own.",
+      "driver": {
+        "intro": "Windows needs a driver to update the lamp, only once on this computer.",
+        "download": "Download {zadig} and run it.",
+        "options": "In {options}, choose {listAll}.",
+        "select": "Select the device whose USB ID is {id} or {otherId}.",
+        "install": "Choose {winusb}, then {install} or {replace}."
+      },
+      "no_permission": "This computer does not let Disled open the lamp in update mode. Reinstall the Disled package, which adds the access rule, then press BOOT and RESET again.",
+      "several_bootloaders": "Several devices are in update mode. Unplug them all but the lamp.",
+      "other_chip": "The device in update mode ({chip}) is not a Disled lamp. Unplug it.",
+      "stage": {
+        "erasing": "Erasing the former firmware",
+        "writing": "Writing firmware {version}",
+        "verifying": "Checking firmware {version}",
+        "restarting": "Restarting the lamp",
+        "waiting": "Starting firmware {version}"
+      },
+      "dark": "A few more seconds. The lamp stays off meanwhile, as expected.",
+      "done": "The lamp runs firmware {version}",
+      "doneText": "Put the cube back on its base, until it clicks. Your colors and your settings are already back.",
+      "failure": {
+        "no_restart": "The lamp did not start again",
+        "no_restartText": "The firmware is installed. Press RESET once, or unplug the lamp and plug it back in. If it stays off, try again.",
+        "other_version": "The lamp runs firmware {version}",
+        "other_versionText": "The new firmware did not install. Try again.",
+        "flasher_missing": "A file of Disled is missing",
+        "flasher_missingText": "Install the app again, then update the lamp. Nothing changed on the lamp.",
+        "download": "The firmware could not be downloaded",
+        "downloadText": "Check your Internet connection, then try again. Nothing changed on the lamp.",
+        "open": "Disled could not talk to the lamp",
+        "openText": "Unplug the lamp and plug it back in, then try again. Nothing changed on the lamp.",
+        "install": "The firmware could not be installed",
+        "installText": "Leave the lamp open and try again: BOOT and RESET start it again, even without a firmware."
+      },
+      "retry": "Try again",
+      "guide": "Update guide"
+    },
+    "health": {
+      "title": "Health",
+      "ok": "OK",
+      "reading": "Reading the health of the lamp…",
+      "advice": "Unplug the lamp and plug it back in. If it happens again, report the problem from the page General.",
+      "light": "Light sensor",
+      "lightMissing": "Does not answer",
+      "lightErrors": "{n} reading error | {n} reading errors",
+      "touch": "Touch lid",
+      "touchLost": "{n} reading lost | {n} readings lost",
+      "stability": "Stability",
+      "crashes": "{n} crash | {n} crashes",
+      "freezes": "{n} freeze | {n} freezes",
+      "lastCrash": "Last crash: mcause {mcause}, mepc {mepc}, mtval {mtval}"
+    },
+    "tools": "Tools",
+    "test": {
+      "title": "Lamp test",
+      "hint": "Its colors, its light sensor and its lid.",
+      "action": "Test",
+      "open": "Test the lamp",
+      "text": "The lamp shows red, green, blue and warm white: check them. It then glows blue: touch its lid within 10 s.",
+      "light": "Light sensor",
+      "idle": "Lid at rest",
+      "pressed": "Touch on the lid",
+      "baseline": "baseline {value}",
+      "peak": "largest drop {value}",
+      "pending": "not tested",
+      "passed": "passed",
+      "failed": "failed",
+      "run": "Start the test",
+      "running": "Test running",
+      "again": "Test again"
+    },
+    "measures": {
+      "title": "Live measurements",
+      "hint": "The touch, the light of the room and the LED current.",
+      "action": "Show",
+      "open": "Show the live measurements",
+      "back": "Back to the page Maintenance",
+      "recording": "Recording",
+      "period": "Time between measurements",
+      "pause": "Paused",
+      "noLamp": "The measurements start again when the lamp is back.",
+      "paused": "Measurements paused",
+      "pausedText": "Choose a time between measurements to start them.",
+      "waiting": "Waiting for the first measurements…",
+      "touch": "Touch",
+      "touchState": {
+        "calibrating": "calibrating",
+        "idle": "at rest",
+        "pressed": "pressed"
+      },
+      "light": "Light",
+      "current": "LED current",
+      "level": "Level",
+      "drop": "{value} drop",
+      "raw": "raw {value}",
+      "limit": "limit {value} mA",
+      "duty": "R/G/B {duty}",
+      "permille": "{value} ‰",
+      "lux": "{value} lx",
+      "milliamps": "{value} mA",
+      "touchChart": "Touch measurement",
+      "touchText": "The last counts of the touch lid, and the baseline that the lamp compares them with.",
+      "average": "average",
+      "baseline": "baseline",
+      "dropChart": "Drop below the baseline",
+      "dropText": "How far the touch measurement falls below its baseline, per mille.",
+      "lightChart": "Light of the room",
+      "lightText": "The light that the sensor reads, in lux.",
+      "record": "Record",
+      "stop": "Stop",
+      "rows": "{n} row | {n} rows",
+      "export": "Export as CSV",
+      "saveTitle": "Save the recording"
+    },
+    "report": {
+      "title": "Report",
+      "hint": "Versions, health and settings, to add when you ask for help.",
+      "copy": "Copy a report",
+      "copied": "Report copied"
+    },
+    "about": "About",
+    "restart": {
+      "last": "Last restart",
+      "cause": {
+        "unknown": "Unknown cause",
+        "power_on": "Power on",
+        "pin": "RESET button",
+        "software": "By its firmware",
+        "watchdog": "After a freeze"
+      },
+      "open": "Restart the lamp",
+      "title": "Restart the lamp?",
+      "text": "It goes off, then comes back in a few seconds.",
+      "action": "Restart"
+    }
   },
-  "health": {
-    "title": "Health",
-    "issues": "{n} thing to check | {n} things to check",
-    "issue": "needs checking",
-    "reading": "Reading…",
-    "stability": "Stability",
-    "boots": "Boots",
-    "watchdogResets": "Watchdog resets",
-    "faults": "Crashes",
-    "lastFault": "Last: {fault}",
-    "stackMargin": "Stack margin",
-    "bytes": "{n} byte | {n} bytes",
-    "sensors": "Sensors",
-    "lightSensor": "Light sensor",
-    "present": "Present",
-    "absent": "Missing",
-    "probes": "{n} probe | {n} probes",
-    "i2cErrors": "{n} I2C error | {n} I2C errors",
-    "touchSamplesLost": "Touch samples lost",
-    "rebaselines": "{n} recalibration | {n} recalibrations",
-    "usbClock": "USB and clock",
-    "usbSuspends": "USB suspends",
-    "crystal": "Crystal",
-    "crystalRunning": "Running",
-    "crystalFailed": "Failed",
-    "brightness": "Brightness",
-    "correction": "Automatic brightness correction",
-    "touchCorrection": "Touch correction",
-    "uptime": "Uptime"
-  },
-  "selfTest": {
-    "title": "Self-test",
-    "instructions": "The lamp shows red, green, blue and warm white (check them), then glows blue: touch the lid within 10 s.",
-    "run": "Run the self-test",
-    "running": "Running…",
-    "lightSensor": "Light sensor",
-    "touchIdle": "Touch at rest",
-    "touchPressed": "Touch on the lid",
-    "completed": "Test completed",
-    "baseline": "baseline {value}",
-    "peak": "largest drop {value}",
-    "passed": "passed",
-    "failed": "failed",
-    "pending": "not run yet"
-  },
-  "telemetry": {
-    "title": "Telemetry",
-    "period": "Period",
-    "off": "Off",
-    "touch": "Touch",
-    "light": "Light",
-    "ledCurrent": "LED current",
-    "level": "Level",
-    "duty": "R/G/B {duty}",
-    "touchChart": "Touch measurement",
-    "touchAverage": "touch average",
-    "baseline": "baseline",
-    "touchDescription": "TouchKey counts of the last samples, and the baseline the detection compares them with.",
-    "deltaChart": "Drop below the baseline",
-    "deltaSeries": "drop below baseline",
-    "deltaDescription": "How far the touch measurement falls below its baseline, per mille.",
-    "lightChart": "Ambient light",
-    "lightSeries": "ambient light",
-    "lightDescription": "The light the sensor reads, in lux.",
-    "record": "Record",
-    "stop": "Stop",
-    "rows": "{n} row | {n} rows",
-    "export": "Export CSV",
-    "saveTitle": "Save the recording",
-    "permille": "{value} ‰",
-    "lux": "{value} lx",
-    "stopped": "Telemetry is off",
-    "stoppedHint": "Choose a period to stream measurements from the lamp.",
-    "waiting": "Waiting for measurements…",
-    "drop": "{value} drop",
-    "raw": "raw {value}",
-    "milliamps": "{value} mA",
-    "limit": "limit {value} mA"
-  },
-  "lampUpdate": {
-    "title": "Lamp update",
-    "noFirmware": "No firmware to install.",
-    "notFound": "No firmware found: {detail}",
-    "noLamp": "No lamp connected. A lamp that does not start can still get firmware {version} through its update mode.",
-    "connecting": "Connecting to the lamp…",
-    "newer": "Firmware {current} → {next}",
-    "current": "The lamp runs firmware {version}.",
-    "already": "The lamp already runs firmware {version}.",
-    "intro": "It takes about a minute. You will need to open the lamp: two buttons on its board, {boot} and {reset}, start its update mode. Keep the lamp plugged into this computer.",
+  "integrations": {
+    "title": "Plugins",
+    "noEvent": "No event received",
+    "ownColor": "Color of the plugin",
+    "column": {
+      "installed": "Installed",
+      "none": "None yet",
+      "discover": "To discover",
+      "refresh": "Refresh the catalog",
+      "loading": "Reading the catalog…",
+      "all": "You have them all.",
+      "empty": "The catalog has nothing yet for this version of Disled.",
+      "import": "Add manually…",
+      "folder": "Open the folder"
+    },
+    "empty": {
+      "title": "Let a program choose the color",
+      "text": "With a plugin, the lamp changes color to show what a program is doing."
+    },
+    "line": {
+      "new": "To review",
+      "modified": "Changed: to review",
+      "earlier": "Needs an update",
+      "later": "Newer than Disled",
+      "unreadable": "Unreadable",
+      "other_system": "For another system",
+      "not_found": "{program} not found",
+      "stopped": "Restarts soon",
+      "failed": "Stopped",
+      "port_taken": "Port {port} taken",
+      "update": "Update {version}",
+      "finish": "To finish",
+      "follows": "The lamp follows it",
+      "on": "On",
+      "off": "Off"
+    },
+    "meta": "Version {version} · by {author}",
+    "metaReviewed": "Version {version} · by {author} · reviewed by the Disled project",
+    "enable": "Enable {name}",
+    "state": {
+      "follows": "The lamp follows it.",
+      "ignores": "The lamp does not follow it.",
+      "on": "It is on.",
+      "off": "It is off.",
+      "lastEvent": "Last event {ago}.",
+      "noEvent": "No event received yet.",
+      "follow": "Follow"
+    },
+    "question": {
+      "new": "Not enabled yet",
+      "modified": "Changed",
+      "can": "Once enabled, it will be able to:",
+      "changed": "Its files changed since you enabled it.",
+      "refused": "Its files have just changed. Here is what it will be able to do now: read it again before you enable it.",
+      "trust": "Only enable plugins from people you trust.",
+      "reviewed": "The Disled project reviewed this version."
+    },
+    "can": "What it can do",
+    "perm": {
+      "process": "Run a program on this computer, with your permissions: {command}",
+      "run": "Run a program on this computer, with your permissions",
+      "color": "Choose the lamp color, when the lamp follows it",
+      "alert": "Show an alert on the lamp",
+      "lamp": "Know the color and brightness of the lamp, and when you touch it",
+      "events": "Receive events from {name}, locally",
+      "nothingElse": "Nothing else: no program, no Internet",
+      "needs": "It needs {program} on this computer."
+    },
     "steps": {
-      "download": "Download the firmware",
-      "bootloader": "Put the lamp in update mode",
-      "install": "Install the firmware",
-      "restart": "Restart the lamp"
+      "title": "Link {name} to Disled",
+      "block": "Text to copy",
+      "blockFor": "Block to add to {file}",
+      "neverEdits": "Disled never changes the settings of {name}.",
+      "waiting": "Waiting for the first event…",
+      "done": "Done: {name} sends its events.",
+      "review": "See the installation again"
     },
-    "downloading": "Downloading firmware {version} and checking its signature…",
-    "buttons": "Open the lamp. Hold {boot}, press and release {reset}, then release {boot}.",
-    "waitingForBootloader": "Waiting for the lamp in update mode…",
-    "driver": {
-      "intro": "Windows needs a driver for the update mode, only once:",
-      "download": "Download {zadig} and run it.",
-      "options": "In {options}, choose {listAll}.",
-      "select": "Select the device whose USB ID is {id} (or {otherId}).",
-      "install": "Choose {winusb}, then {install} (or {replace}).",
-      "waiting": "The update resumes on its own once the driver is installed."
+    "colors": "Its colors",
+    "trouble": {
+      "earlier": {
+        "title": "Made for an earlier Disled",
+        "update": "Its update is in the catalog.",
+        "ask": "Its update may be in the catalog.",
+        "none": "The catalog has no update for it.",
+        "action": "See the catalog"
+      },
+      "later": {
+        "title": "Made for a later Disled",
+        "text": "Update Disled, on the page General."
+      },
+      "unreadable": "Disled cannot read it",
+      "other_system": {
+        "title": "It does not work on this system",
+        "text": "Its program is made for another system."
+      },
+      "not_found": {
+        "title": "{program} is nowhere to be found",
+        "text": "This plugin needs it. Install it, then look again.",
+        "action": "Look again"
+      },
+      "stopped": "Its program stopped, it will start again by itself",
+      "failed": "Its program is not running",
+      "port_taken": {
+        "title": "Another program holds port {port}",
+        "text": "It gets no event until that program closes. Disled tries again by itself."
+      },
+      "lastError": "Last error: “{error}”",
+      "noError": "It did not say why.",
+      "restart": "Start again",
+      "log": "See the log"
     },
-    "noPermission": "This computer does not let the app open the lamp in update mode. Reinstall the Disled package (it adds the access rule), then start the update mode again.",
-    "severalBootloaders": "Several devices are in update mode. Unplug them all but the lamp.",
-    "otherChip": "A device that is not a Disled lamp is in update mode ({chip}). Unplug it.",
-    "stages": {
-      "erasing": "Erasing the old firmware…",
-      "writing": "Writing the new firmware…",
-      "verifying": "Checking what was written…",
-      "restarting": "Restarting the lamp…"
+    "update": {
+      "title": "Version {version} is available",
+      "text": "The colors you chose stay.",
+      "action": "Update",
+      "actionTo": "Update to {version}"
     },
-    "doNotUnplug": "Do not unplug the lamp.",
-    "waitingForLamp": "The lamp is starting its new firmware: this takes a few seconds.",
-    "done": "Done: the lamp runs firmware {version}. You can close it again.",
-    "failed": "The update stopped: {detail}",
-    "retryOrGuide": "Try again, or follow the {guide}.",
-    "guide": "update guide",
-    "start": "Start the update",
-    "reinstall": "Reinstall it",
-    "retry": "Try again"
-  },
-  "lampInstall": {
-    "title": "Reinstall the firmware",
-    "intro": "A manual step is required: the lamp has to be opened, and every step is guided. It takes about a minute, with the lamp plugged into this computer.",
-    "version": "Version to install",
-    "notes": "Release notes {version}",
-    "notesTitle": "Opens in the browser",
-    "recommended": "Recommended",
-    "current": "Current",
-    "install": "Install {version}",
-    "reinstall": "Reinstall {version}"
+    "offer": {
+      "install": "Install",
+      "source": "See its files",
+      "sourceLabel": "Files of {name}, on GitHub"
+    },
+    "remove": "Remove",
+    "removeConfirm": {
+      "title": "Remove “{name}”?",
+      "text": "Its folder is deleted, with its data and the colors you chose for it."
+    },
+    "importFailed": "Import rejected",
+    "catalogError": {
+      "network": "Cannot reach the catalog. Check the connection to the Internet. Error: {detail}",
+      "signature": "The catalog is not signed with its key: Disled shows none of it.",
+      "index": "This version of Disled cannot read the catalog: update the app.",
+      "missing": "The catalog no longer lists this plugin.",
+      "mismatch": "The download does not match the catalog: nothing was installed.",
+      "unreadable": "It cannot be installed: {reason}"
+    },
+    "problem": {
+      "outdated": "Needs an update, in the settings",
+      "port_taken": "Port {port} is taken by another program.",
+      "not_found": "Program not found: {program}",
+      "stopped": "The program stopped.",
+      "failed": "Stopped after several errors"
+    },
+    "reason": {
+      "missing": "No plugin.json file.",
+      "io": "Cannot read or write the files of the plugin.",
+      "manifest": "plugin.json is not valid: {detail}",
+      "earlier": "This plugin is made for an earlier Disled.",
+      "later": "This plugin is made for a later Disled.",
+      "id": "The ID does not match the folder name.",
+      "link": "Symbolic link not allowed: {path}.",
+      "size": "Plugin too large."
+    }
   },
   "errors": {
     "backend": "Error: {detail}",
     "rejected": "The lamp rejected command {command}: {error}",
+    "busy": "The lamp is running its test: try again in a few seconds.",
     "unreadable": "Unreadable message from the lamp: {detail}"
   },
   "enums": {
@@ -393,123 +578,64 @@
       "unknown_command": "unknown command",
       "bad_length": "wrong length",
       "bad_value": "invalid value",
-      "busy": "busy",
       "lamp_off": "lamp off"
-    },
-    "resetCause": {
-      "unknown": "unknown",
-      "power_on": "power on",
-      "pin": "reset pin",
-      "software": "software",
-      "watchdog": "watchdog"
-    },
-    "changeSource": {
-      "boot": "start-up",
-      "touch": "touch",
-      "host": "this computer",
-      "auto_brightness": "automatic brightness",
-      "usb": "USB",
-      "host_silence": "app silence"
-    },
-    "usbLink": {
-      "unconfigured": "not configured",
-      "configured": "configured",
-      "suspended": "suspended"
-    },
-    "touchState": {
-      "calibrating": "calibrating",
-      "idle": "idle",
-      "pressed": "pressed"
     }
   },
   "tray": {
+    "searching": "Looking for the lamp…",
+    "updating": "Updating the lamp",
+    "noLamp": "No lamp",
+    "refused": "Lamp out of reach",
+    "needsUpdate": "Lamp needs an update",
+    "newer": "Lamp too new",
+    "off": "Off",
+    "youChoose": "you choose",
+    "inCall": "in a call",
+    "follows": "still follows {name}",
+    "otherColor": "Another color",
+    "on": "Lamp on",
     "open": "Open Disled",
-    "diagnostics": "Diagnostics",
+    "settings": "Settings",
     "quit": "Quit Disled",
-    "tooltip": {
-      "noLamp": "Disled: no lamp",
-      "off": "Disled: off",
-      "color": "Disled: {name}",
-      "needsUpdate": "Disled: lamp needs an update",
-      "newer": "Disled: lamp newer than the app"
-    }
-  },
-  "window": {
-    "diagnostics": "Disled diagnostics",
-    "integrations": "Disled integrations",
-    "lampUpdate": "Disled lamp update",
-    "lampInstall": "Reinstall the firmware"
-  },
-  "lampOlder": {
-    "title": "Update required",
-    "text": "This lamp’s firmware is too old for this app.",
-    "action": "Update",
-    "line": "This lamp’s firmware is too old for this app."
-  },
-  "lampNewer": {
-    "text": "This lamp’s firmware is too new for this app. Update Disled."
+    "tooltip": "Disled: {name}"
   },
   "colors": {
+    "title": "Colors",
+    "lamp": "Lamp colors",
     "mine": {
-      "title": "My colors",
-      "manage": "Manage",
-      "new": "New"
+      "title": "My colors"
     },
-    "library": {
-      "title": "Colors",
-      "touch": "Touch",
-      "new": "New color",
-      "cycle": "Touch cycle:",
-      "appOnly": "Without the app, the lamp goes back to its four colors and its original cycle.",
-      "share": "Share",
-      "more": "More actions for {name}",
-      "edit": "Edit",
-      "delete": "Delete",
-      "deleted": "{name} deleted."
+    "count": "{n} of {max}",
+    "new": "New color",
+    "name": "Name",
+    "suggestions": "Suggestions",
+    "suggestion": {
+      "yellow": "Yellow",
+      "cyan": "Cyan",
+      "blue": "Blue",
+      "violet": "Violet",
+      "magenta": "Magenta",
+      "pink": "Pink",
+      "coolWhite": "Cool white"
     },
-    "cycle": {
-      "add": "Add {name} to the touch cycle",
-      "remove": "{name}, {rank} in the touch cycle: remove it",
-      "addTitle": "Add to the touch cycle",
-      "removeTitle": "Remove from the touch cycle",
-      "added": "{name}, {rank} in the touch cycle.",
-      "removed": "{name} removed from the cycle.",
-      "last": "{name} stays: the cycle keeps at least one color.",
-      "rank": {
-        "one": "{n}st",
-        "two": "{n}nd",
-        "few": "{n}rd",
-        "other": "{n}th"
-      }
+    "square": {
+      "role": "Color picker",
+      "thumb": "2D slider",
+      "label": "Hue and vividness",
+      "value": "Hue {hue}, vividness {vivid}"
     },
-    "editor": {
-      "new": "New color",
-      "edit": "Edit the color",
-      "name": "Name",
-      "suggestions": "Suggestions",
-      "suggestion": {
-        "yellow": "Yellow",
-        "cyan": "Cyan",
-        "blue": "Blue",
-        "violet": "Violet",
-        "magenta": "Magenta",
-        "pink": "Pink",
-        "coolWhite": "Cool white"
-      },
-      "square": {
-        "role": "Color picker",
-        "thumb": "2D slider",
-        "label": "Hue and vividness",
-        "value": "Hue {hue}, vividness {vivid}"
-      },
-      "preview": "Preview on the lamp",
-      "restore": "Restore “{name}”",
-      "fixed": "The original colors keep their shade. For another one, create a color."
+    "try": "Try on the lamp",
+    "restore": "Restore “{name}”",
+    "fixed": "Its shade is built into the lamp, so it stays as it is. For another one, create a color.",
+    "delete": {
+      "action": "Delete",
+      "title": "Delete “{name}”?",
+      "text": "Wherever it is used, another color will take its place."
     },
     "share": {
-      "title": "Share your colors",
+      "title": "Share or receive",
       "send": "Send",
-      "sendHint": "Your names, your colors and your touch cycle, in a code to paste in a message.",
+      "sendHint": "Your names, your colors and the order of the short touch, in a code to paste in a message.",
       "copy": "Copy the code",
       "receive": "Receive",
       "placeholder": "Paste the code you received",
@@ -517,10 +643,7 @@
     },
     "import": {
       "title": "Import these colors?",
-      "originals": "Lamp colors",
-      "custom": "Added colors",
-      "cycle": "Touch cycle",
-      "replaces": "Replaces your names, your colors and your cycle.",
+      "replaces": "They replace your names, your colors and the order of the short touch.",
       "action": "Import"
     }
   }

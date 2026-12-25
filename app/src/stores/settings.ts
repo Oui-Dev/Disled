@@ -6,61 +6,44 @@
 // `settings-changed`.
 
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
-import type { Locale } from '@/bindings/Locale';
+import { ref, type ShallowRef } from 'vue';
 import type { Settings } from '@/bindings/Settings';
-import type { SettingsPatch } from '@/bindings/SettingsPatch';
 import { autostartGet, autostartSet, localeGet, settingsGet, settingsSet } from '@/ipc/commands';
-import { follow, mirror } from '@/ipc/events';
+import { useBackendValue } from '@/ipc/events';
 import { useErrorStore } from './errors';
 
 export const useSettingsStore = defineStore('settings', () => {
   const errors = useErrorStore();
 
-  /** Null until the backend answers. */
-  const settings = ref<Settings | null>(null);
-  /** The language in force: the setting, or the system's when it says so. */
-  const locale = ref<Locale>('en');
+  const saved = useBackendValue('settings-changed', settingsGet);
+  const language = useBackendValue('locale-changed', localeGet, 'en');
   const autostart = ref(false);
-  /** Counts the `settings-changed` events, to tell when one comes during an update. */
-  let changes = 0;
 
-  async function update(patch: SettingsPatch): Promise<void> {
-    const before = changes;
-    const next = await errors.attempt(settingsSet(patch));
-    // An event heard meanwhile may come from a later update, and the
-    // events keep the settings current anyway.
-    if (next && changes === before) {
-      settings.value = next;
-    }
+  const ready = Promise.all([
+    saved.ready,
+    language.ready,
+    autostartGet().then((enabled) => {
+      autostart.value = enabled;
+    }),
+  ]);
+
+  /** `settings-changed` brings the result. */
+  async function update(patch: Partial<Settings>): Promise<void> {
+    await errors.attempt(settingsSet(patch));
   }
 
   async function setAutostart(enabled: boolean): Promise<void> {
-    try {
-      autostart.value = await autostartSet(enabled);
-    } catch (error) {
-      errors.reportFailure(error);
-      autostart.value = await autostartGet();
-    }
+    autostart.value = await errors.attempt(autostartSet(enabled));
   }
 
-  /** Follows the backend events. Call once per window, before showing it. */
-  async function start(): Promise<void> {
-    await Promise.all([
-      follow(
-        'settings-changed',
-        (next) => {
-          changes += 1;
-          settings.value = next;
-        },
-        settingsGet,
-      ),
-      mirror(locale, 'locale-changed', localeGet),
-      autostartGet().then((enabled) => {
-        autostart.value = enabled;
-      }),
-    ]);
-  }
-
-  return { settings, locale, autostart, update, setAutostart, start };
+  return {
+    /** Never null in a component, since the window mounts after `ready`. */
+    settings: saved.value as ShallowRef<Settings>,
+    /** The language in force: the setting, or the system's when it says so. */
+    locale: language.value,
+    autostart,
+    ready,
+    update,
+    setAutostart,
+  };
 });

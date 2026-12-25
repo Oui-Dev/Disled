@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-// The icons a plugin may name (src-tauri/src/plugins/manifest.rs), written
-// out in full: the bundle holds only the icons its code names, and the app
-// never loads one from the Internet.
+import type { Icon } from '@/bindings/Icon';
 
-const ICONS: Record<string, string> = {
+/** The icons a plugin may name, in full, since the bundle holds only the icons its code names. */
+export const PLUGIN_ICONS: Record<Icon, string> = {
   terminal: 'i-lucide-terminal',
   timer: 'i-lucide-timer',
   bot: 'i-lucide-bot',
@@ -21,8 +20,3 @@ const ICONS: Record<string, string> = {
   zap: 'i-lucide-zap',
   puzzle: 'i-lucide-puzzle',
 };
-
-/** The icon of a plugin, the puzzle for one outside the list. */
-export function pluginIcon(name: string | null | undefined): string {
-  return (name && ICONS[name]) || 'i-lucide-puzzle';
-}

@@ -2,16 +2,17 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 // App updates. The backend checks GitHub at start-up and then once a day,
-// and the popup shows the result and installs the update on request.
+// and installs the update on request.
 
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
-import type { UpdateStatus } from '@/bindings/UpdateStatus';
 import { updateCheck, updateInstall, updateStatus } from '@/ipc/commands';
-import { mirror } from '@/ipc/events';
+import { useBackendValue } from '@/ipc/events';
+import { useErrorStore } from './errors';
 
 export const useUpdatesStore = defineStore('updates', () => {
-  const status = ref<UpdateStatus>({
+  const errors = useErrorStore();
+
+  const { value: status, ready } = useBackendValue('update-status', updateStatus, {
     checking: false,
     available: null,
     progress: null,
@@ -19,25 +20,12 @@ export const useUpdatesStore = defineStore('updates', () => {
     checked_at: null,
   });
 
-  /** Downloads and installs the update; the app restarts once it is done. */
-  async function install(): Promise<void> {
-    try {
-      await updateInstall();
-    } catch {
-      // The status event carries the error.
-    }
-  }
-
-  /** Follows the backend events. Call once, in the popup. */
-  function start(): Promise<void> {
-    return mirror(status, 'update-status', updateStatus);
-  }
-
   return {
+    ready,
     status,
     // The status events bring the result, in order with the other changes.
     check: updateCheck,
-    install,
-    start,
+    /** Downloads and installs the update; the app restarts once it is done. */
+    install: () => errors.attempt(updateInstall()),
   };
 });

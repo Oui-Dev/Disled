@@ -2,13 +2,14 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 // Lamp diagnostics (GET_DIAGNOSTICS), asked every REFRESH_MS while the
-// Diagnostics window is open, and the production self-test (SELF_TEST).
+// page Lamp shows, and the self-test (SELF_TEST).
 
 import { useIntervalFn } from '@vueuse/core';
 import { defineStore } from 'pinia';
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import type { Diagnostics } from '@/bindings/Diagnostics';
 import type { SelfTestResult } from '@/bindings/SelfTestResult';
+import { deviceSend } from '@/ipc/commands';
 import { on } from '@/ipc/events';
 import { CMD_SELF_TEST } from '@/utils/lamp';
 import { useLampStore } from './lamp';
@@ -22,67 +23,60 @@ export const useDiagnosticsStore = defineStore('diagnostics', () => {
   const diagnostics = ref<Diagnostics | null>(null);
   const selfTestRunning = ref(false);
   const selfTestResult = ref<SelfTestResult | null>(null);
+  /** Set by the page that shows them. */
+  const shown = ref(false);
 
-  /** The connected lamp reports diagnostics. */
-  const supported = computed(() => lamp.connection.connected && lamp.generation === 'current');
-  /** Set by start(), so that only the Diagnostics window asks the lamp. */
-  const following = ref(false);
-
-  function request(): Promise<void> {
-    return lamp.send({ kind: 'get_diagnostics' }, { automatic: true });
-  }
-
-  function startSelfTest(): Promise<void> {
-    selfTestRunning.value = true;
-    selfTestResult.value = null;
-    return lamp.send({ kind: 'self_test' });
-  }
-
-  // At once, then every REFRESH_MS, so that the Health tab and its badge stay
-  // current whatever the tab on show.
-  const polling = useIntervalFn(() => void request(), REFRESH_MS, {
-    immediate: false,
-    immediateCallback: true,
+  const listening = on('device-message', ({ message }) => {
+    switch (message.kind) {
+      case 'diagnostics':
+        diagnostics.value = message;
+        break;
+      case 'self_test_result':
+        selfTestRunning.value = false;
+        // Cut short by the sleep of the computer, a test says nothing.
+        selfTestResult.value = message.completed ? message : null;
+        break;
+      case 'error':
+        if (message.command === CMD_SELF_TEST) {
+          selfTestRunning.value = false;
+        }
+        break;
+    }
   });
-  watch(
-    () => following.value && supported.value,
-    (active) => {
-      if (active) {
-        polling.resume();
-      } else {
-        polling.pause();
-      }
+
+  const polling = useIntervalFn(
+    async () => {
+      // Once the replies have a listener.
+      await listening;
+      await deviceSend({ kind: 'get_diagnostics' });
     },
+    REFRESH_MS,
+    { immediate: false, immediateCallback: true },
+  );
+  watch(
+    () => shown.value && lamp.state !== null,
+    (active) => (active ? polling.resume() : polling.pause()),
   );
 
-  /** Follows the backend events and the lamp. Call once, in the Diagnostics window. */
-  async function start(): Promise<void> {
-    await on('device-connection', ({ connected }) => {
+  watch(
+    () => lamp.connected,
+    (connected) => {
       if (!connected) {
         diagnostics.value = null;
         selfTestRunning.value = false;
         selfTestResult.value = null;
       }
-    });
-    await on('device-message', ({ message }) => {
-      switch (message.kind) {
-        case 'diagnostics':
-          diagnostics.value = message;
-          break;
-        case 'self_test_result':
-          selfTestRunning.value = false;
-          selfTestResult.value = message;
-          break;
-        case 'error':
-          if (message.command === CMD_SELF_TEST) {
-            selfTestRunning.value = false;
-          }
-          break;
-      }
-    });
-    // Once the replies have a listener.
-    following.value = true;
+    },
+  );
+
+  async function startSelfTest(): Promise<void> {
+    if (selfTestRunning.value) {
+      return;
+    }
+    selfTestRunning.value = true;
+    selfTestResult.value = null;
+    await lamp.send({ kind: 'self_test' });
   }
 
-  return { diagnostics, selfTestRunning, selfTestResult, startSelfTest, start };
+  return { diagnostics, shown, selfTestRunning, selfTestResult, startSelfTest };
 });

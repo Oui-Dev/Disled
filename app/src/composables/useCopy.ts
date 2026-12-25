@@ -16,14 +16,11 @@ export function useCopy() {
   const errors = useErrorStore();
   const copied = refAutoReset(false, COPIED_MS);
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      copied.value = true;
-      errors.clear();
-    } catch (error) {
-      errors.reportFailure(error);
-    }
+  /** Takes a text still on its way, since WebKit refuses a write that starts after the click. */
+  async function copy(text: string | Promise<string>): Promise<void> {
+    const blob = Promise.resolve(text).then((plain) => new Blob([plain], { type: 'text/plain' }));
+    await errors.attempt(navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]));
+    copied.value = true;
   }
 
   return { copied, copy };

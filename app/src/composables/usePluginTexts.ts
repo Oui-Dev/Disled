@@ -1,117 +1,134 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
+import { formatTimeAgoIntl } from '@vueuse/core';
 import { useI18n } from 'vue-i18n';
+import type { CatalogError } from '@/bindings/CatalogError';
 import type { PluginView } from '@/bindings/PluginView';
+import type { Problem } from '@/bindings/Problem';
 import type { Reason } from '@/bindings/Reason';
 
-/** How the integrations window words the plugins. */
+type Tone = 'error' | 'warning' | 'neutral';
+
+/** Its note asks for a step that no event confirmed yet. */
+export function needsLink({ note, linked, status }: PluginView): boolean {
+  return !!note && !linked && (status.kind === 'waiting' || status.kind === 'running');
+}
+
+/** How the windows word the plugins. */
 export function usePluginTexts() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   /** Why a plugin cannot be read, or an import was refused. */
   function reason(why: Reason): string {
-    switch (why.kind) {
-      case 'missing':
-        return t('integrations.reason.missing');
-      case 'io':
-        return t('integrations.reason.io');
-      case 'json':
-        return t('integrations.reason.json', { line: why.line });
-      case 'field':
-        return t('integrations.reason.field', { field: why.field });
-      case 'invalid':
-        return t('integrations.reason.invalid', { field: why.field });
-      case 'api':
-        return t('integrations.reason.api', { api: why.api });
-      case 'id':
-        return t('integrations.reason.id');
-      case 'link':
-        return t('integrations.reason.link', { path: why.path });
-      case 'size':
-        return t('integrations.reason.size');
-      case 'path':
-        return t('integrations.reason.path', { path: why.path });
-    }
+    return t(`integrations.reason.${why.kind}`, why);
   }
 
-  /** "3 s", "2 min", "1 h". */
-  function ago(seconds: number): string {
-    const elapsed = Math.max(0, Math.floor(seconds));
-    if (elapsed < 60) {
-      return t('integrations.ago.seconds', { n: elapsed });
-    }
-    if (elapsed < 3600) {
-      return t('integrations.ago.minutes', { n: Math.floor(elapsed / 60) });
-    }
-    return t('integrations.ago.hours', { n: Math.floor(elapsed / 3600) });
+  function catalogError(error: CatalogError): string {
+    return error.kind === 'unreadable'
+      ? t('integrations.catalogError.unreadable', { reason: reason(error.reason) })
+      : t(`integrations.catalogError.${error.kind}`, error);
+  }
+
+  function problem(what: Problem): string {
+    return t(`integrations.problem.${what.kind}`, what);
   }
 
   /** The line under the name of a plugin in the list. */
-  function subtitle(plugin: PluginView, driving: boolean): string {
-    if (plugin.unreadable) {
-      return t('integrations.unreadable', { file: 'plugin.json' });
-    }
-    if (!plugin.approved) {
-      return t('integrations.new');
-    }
-    if (plugin.modified) {
-      return t('integrations.status.modified');
-    }
-    if (!plugin.enabled) {
-      return t('integrations.off');
-    }
-    if (plugin.program?.kind === 'failed') {
-      return t('integrations.status.failed');
-    }
-    if (driving) {
-      return t('integrations.driving');
-    }
-    if (plugin.capabilities.events && !plugin.last_event) {
-      return t('integrations.noEvent');
-    }
-    return t('integrations.on');
-  }
-
-  /** The status line of the details, `now` in seconds since 1970. */
-  function status(plugin: PluginView, now: number): string | null {
-    if (plugin.unreadable) {
-      return reason(plugin.unreadable);
-    }
-    if (!plugin.approved) {
-      return t('integrations.newDetail');
-    }
-    if (plugin.modified) {
-      return t('integrations.status.modified');
-    }
-    if (!plugin.enabled) {
-      return null;
-    }
-    if (plugin.port_taken) {
-      return t('integrations.status.portTaken', { port: plugin.port_taken });
-    }
-    switch (plugin.program?.kind) {
-      case 'failed':
-        return t('integrations.status.failed');
-      case 'not_found':
-        return t('integrations.status.notFound', { program: plugin.program.program });
-      case 'stopped': {
-        const stopped = t('integrations.status.stopped');
-        return plugin.program.error ? `${stopped} ${plugin.program.error}` : stopped;
+  function line(plugin: PluginView, followed: boolean): { text: string; tone: Tone } {
+    const { status, update } = plugin;
+    switch (status.kind) {
+      case 'unreadable': {
+        const { kind } = status.reason;
+        if (kind !== 'earlier' && kind !== 'later') {
+          return { text: t('integrations.line.unreadable'), tone: 'error' };
+        }
+        return { text: t(`integrations.line.${kind}`), tone: 'warning' };
       }
+      case 'failed':
+        return { text: t('integrations.line.failed'), tone: 'error' };
+      case 'stopped':
+      case 'not_found':
+      case 'port_taken':
+        return { text: t(`integrations.line.${status.kind}`, status), tone: 'warning' };
+      case 'other_system':
+      case 'new':
+      case 'modified':
+        return { text: t(`integrations.line.${status.kind}`), tone: 'neutral' };
     }
-    const event = plugin.last_event;
-    if (event) {
-      const since = ago(now - event.at);
-      return event.state
-        ? t('integrations.lastEvent', { ago: since, state: event.state })
-        : t('integrations.lastEventNoState', { ago: since });
-    }
-    if (plugin.capabilities.events) {
-      return t('integrations.noEventYet');
-    }
-    return plugin.program?.kind === 'running' ? t('integrations.status.running') : null;
+    const text = needsLink(plugin)
+      ? t('integrations.line.finish')
+      : update
+        ? t('integrations.line.update', { version: update })
+        : status.kind === 'off'
+          ? t('integrations.line.off')
+          : status.kind === 'waiting'
+            ? t('integrations.noEvent')
+            : t(followed ? 'integrations.line.follows' : 'integrations.line.on');
+    return { text, tone: 'neutral' };
   }
 
-  return { reason, subtitle, status };
+  /** What keeps a plugin from working, beyond a choice of the user, and what helps. */
+  function trouble(
+    { status, update }: PluginView,
+    catalogRead: boolean,
+  ): { title: string; text: string; tone: Tone } | null {
+    switch (status.kind) {
+      case 'unreadable': {
+        const { reason: why } = status;
+        if (why.kind !== 'earlier' && why.kind !== 'later') {
+          return { title: t('integrations.trouble.unreadable'), text: reason(why), tone: 'error' };
+        }
+        if (why.kind === 'later') {
+          return {
+            title: t('integrations.trouble.later.title'),
+            text: t('integrations.trouble.later.text'),
+            tone: 'warning',
+          };
+        }
+        const known = update ? 'update' : catalogRead ? 'none' : 'ask';
+        return {
+          title: t('integrations.trouble.earlier.title'),
+          text: t(`integrations.trouble.earlier.${known}`),
+          tone: 'warning',
+        };
+      }
+      case 'failed':
+      case 'stopped':
+        return {
+          title: t(`integrations.trouble.${status.kind}`),
+          text: status.error
+            ? t('integrations.trouble.lastError', { error: status.error })
+            : t('integrations.trouble.noError'),
+          tone: status.kind === 'failed' ? 'error' : 'warning',
+        };
+      case 'not_found':
+      case 'port_taken':
+      case 'other_system':
+        return {
+          title: t(`integrations.trouble.${status.kind}.title`, status),
+          text: t(`integrations.trouble.${status.kind}.text`),
+          tone: status.kind === 'other_system' ? 'neutral' : 'warning',
+        };
+      default:
+        return null;
+    }
+  }
+
+  /** "3 sec. ago", `at` in seconds since 1970. */
+  function ago(at: number, now: Date): string {
+    // One second at least: an event may be later than `now`, read once a second.
+    const before = Math.min(at * 1000, now.getTime() - 1000);
+    return formatTimeAgoIntl(
+      new Date(before),
+      {
+        locale: locale.value,
+        relativeTimeFormatOptions: { numeric: 'auto', style: 'short' },
+        insertSpace: false,
+      },
+      now,
+    );
+  }
+
+  return { reason, catalogError, problem, line, trouble, ago };
 }

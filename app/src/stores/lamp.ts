@@ -6,124 +6,65 @@
 // state, so the window only shows the last STATE message and sends commands.
 
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, watch } from 'vue';
 import type { Command } from '@/bindings/Command';
-import type { Connection } from '@/bindings/Connection';
-import type { Gamut } from '@/bindings/Gamut';
-import type { Info } from '@/bindings/Info';
 import type { LampChoice } from '@/bindings/LampChoice';
-import type { LampState } from '@/bindings/LampState';
-import { deviceConnection, deviceSend, lampChoose } from '@/ipc/commands';
-import { follow, on } from '@/ipc/events';
+import { deviceSend, lampChoose, lampGet } from '@/ipc/commands';
+import { on, useBackendValue } from '@/ipc/events';
 import { DEFAULT_GAMUT } from '@/utils/color';
 import { useErrorStore } from './errors';
 
 export const useLampStore = defineStore('lamp', () => {
   const errors = useErrorStore();
 
-  const connection = ref<Connection>({
-    connected: false,
-    debug_build: false,
-    serial: null,
-    generation: null,
+  const { value: lamp, ready } = useBackendValue('lamp-changed', lampGet, {
+    connection: { presence: 'searching', debug_build: false, generation: null },
+    info: null,
+    gamut: null,
+    state: null,
   });
-  const info = ref<Info | null>(null);
-  const state = ref<LampState | null>(null);
+
+  const connection = computed(() => lamp.value.connection);
+  const connected = computed(() => connection.value.presence === 'connected');
+  /** Null until the lamp answers. The app drives a `current` one only. */
+  const generation = computed(() => connection.value.generation);
+  const info = computed(() => lamp.value.info);
+  /** Null without a version 3 lamp, the one the controls drive. */
+  const state = computed(() => lamp.value.state);
   /**
    * The triangle of the colors the lamp shows, as the last lamp told it,
    * which the editor of the colors offers.
    */
-  const gamut = ref<Gamut>(DEFAULT_GAMUT);
+  const gamut = computed(() => lamp.value.gamut ?? DEFAULT_GAMUT);
 
-  /**
-   * What the protocol of the lamp lets the app do, null until it answers: a
-   * lamp older than the app or newer than it is locked, a version 3
-   * lamp is driven.
-   */
-  const generation = computed(() => connection.value.generation);
-  /** A lamp the app does not drive: its controls stay greyed. */
-  const locked = computed(() => generation.value === 'older' || generation.value === 'newer');
-  /** A version 3 lamp whose state is known, which the controls drive. */
-  const ready = computed(
-    () => connection.value.connected && generation.value === 'current' && state.value !== null,
-  );
-
-  /**
-   * Sends a command; a failure becomes the last error. A command the user
-   * asked for clears it once sent. One the app sends on its own, to poll or
-   * to start a stream again, leaves it on show, since it says nothing of it.
-   */
-  function send(command: Command, { automatic = false } = {}): Promise<void> {
-    return automatic
-      ? deviceSend(command).catch(errors.reportFailure)
-      : errors.attempt(deviceSend(command));
-  }
-
-  /**
-   * The user turns the lamp off, or on with a color slot: the lamp's own
-   * state, which this computer does not save. A failure becomes the last error.
-   */
-  function choose(choice: LampChoice): Promise<void> {
-    return errors.attempt(lampChoose(choice));
-  }
-
-  function restart(): Promise<void> {
-    return send({ kind: 'reset' });
-  }
-
-  /** Follows the backend events. Call once per window. */
-  async function start(): Promise<void> {
-    // Telemetry, diagnostics and self-test results go to their own stores.
-    await on('device-message', ({ message }) => {
-      switch (message.kind) {
-        case 'info':
-          info.value = message;
-          break;
-        case 'state':
-          state.value = message;
-          break;
-        case 'gamut':
-          gamut.value = { red: message.red, green: message.green, blue: message.blue };
-          break;
-        case 'error':
-          errors.report({ kind: 'rejected', command: message.command, error: message.error });
-          break;
-      }
-    });
-    await on('device-protocol-error', (detail) => {
-      errors.report({ kind: 'unreadable', detail });
-    });
-    await follow(
-      'device-connection',
-      (next) => {
-        connection.value = next;
-        if (next.connected) {
-          errors.clear();
-        } else {
-          info.value = null;
-          state.value = null;
-        }
-      },
-      deviceConnection,
-    );
-    if (connection.value.connected) {
-      await send({ kind: 'get_info' }, { automatic: true });
-      await send({ kind: 'get_gamut' }, { automatic: true });
-      await send({ kind: 'get_state' }, { automatic: true });
+  watch(connected, (now) => {
+    if (now) {
+      errors.clear();
     }
-  }
+  });
+  void on('device-message', ({ message }) => {
+    if (message.kind === 'error') {
+      errors.report({ kind: 'rejected', command: message.command, error: message.error });
+    } else if (
+      message.kind === 'self_test_result'
+      && errors.last?.kind === 'rejected'
+      && errors.last.error === 'busy'
+    ) {
+      // The lamp was busy with this test.
+      errors.clear();
+    }
+  });
+  void on('device-protocol-error', (detail) => errors.report({ kind: 'unreadable', detail }));
 
   return {
+    ready,
     connection,
+    connected,
+    generation,
     info,
     state,
     gamut,
-    generation,
-    locked,
-    ready,
-    send,
-    choose,
-    restart,
-    start,
+    send: (command: Command) => errors.attempt(deviceSend(command)),
+    choose: (choice: LampChoice) => errors.attempt(lampChoose(choice)),
   };
 });

@@ -20,6 +20,10 @@ const text = computed(() => {
     case 'backend':
       return t('errors.backend', { detail: error.detail });
     case 'rejected':
+      // A lamp is busy during its self-test only.
+      if (error.error === 'busy') {
+        return t('errors.busy');
+      }
       return t('errors.rejected', {
         command: `0x${error.command.toString(16).padStart(2, '0')}`,
         error: t(`enums.protocolError.${error.error}`),
@@ -37,8 +41,7 @@ const text = computed(() => {
     v-if="text"
     role="alert"
     color="error"
-    variant="subtle"
-    icon="i-lucide-circle-x"
+    icon="i-lucide-circle-alert"
     :description="text"
     :close="{ size: 'sm' }"
     @update:open="errors.clear()"

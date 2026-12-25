@@ -2,86 +2,71 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 // Lamp firmware updates. The backend looks for the firmware on offer along
-// with the app updates and runs the update; the popup offers it, the guided
-// window installs the newest one, and the reinstall window a version of the
-// user's choice.
+// with the app updates, and runs the update that the user asks for.
 
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
-import type { FirmwareStatus } from '@/bindings/FirmwareStatus';
-import type { Flash } from '@/bindings/Flash';
-import { firmwareCancel, firmwareCheck, firmwareInstall, firmwareStatus } from '@/ipc/commands';
-import { mirror } from '@/ipc/events';
+import { computed } from 'vue';
+import {
+  firmwareCancel,
+  firmwareCheck,
+  firmwareDismiss,
+  firmwareInstall,
+  firmwareStatus,
+} from '@/ipc/commands';
+import { useBackendValue } from '@/ipc/events';
+import { updateView } from '@/utils/flash';
 import { compare } from '@/utils/version';
+import { useErrorStore } from './errors';
 import { useLampStore } from './lamp';
 
 export const useFirmwareStore = defineStore('firmware', () => {
+  const errors = useErrorStore();
   const lamp = useLampStore();
 
-  const status = ref<FirmwareStatus>({
+  const { value: status, ready } = useBackendValue('firmware-status', firmwareStatus, {
     checking: false,
     versions: [],
     error: null,
     checked_at: null,
     target: null,
+    from: null,
     flash: { step: 'idle' },
+    failure: null,
   });
-  /** The status of the backend is in, once `start` has read it. */
-  const loaded = ref(false);
 
-  /** The newest firmware 3.x, which the update buttons install. */
-  const latest = computed(() => status.value.versions[0] ?? null);
-
-  /** Whether the connected lamp runs this "X.Y.Z" version. */
-  function onLamp(version: string): boolean {
-    const info = lamp.info;
-    return lamp.connection.connected && info !== null && compare(version, info.firmware) === 0;
-  }
-
-  /**
-   * The newest firmware 3.x, when the connected lamp runs an older one,
-   * whatever its generation: the guided window installs it, an older
-   * lamp included.
-   */
-  const newerForLamp = computed(() => {
-    const newest = latest.value;
-    const info = lamp.info;
+  /** The newest firmware 3.x, when the lamp runs an older one, whatever its generation. */
+  const updateForLamp = computed(() => {
+    const newest = status.value.versions[0];
+    const { info } = lamp;
     return newest && info && compare(newest, info.firmware) > 0 ? newest : null;
   });
 
-  /**
-   * The same, on offer in the popup, for a version 3 lamp only: an older
-   * lamp has its own warning, whose button opens the guided window.
-   */
-  const updateForLamp = computed(() => (lamp.generation === 'current' ? newerForLamp.value : null));
+  const view = computed(() => updateView(status.value, lamp.info?.firmware));
+  const running = computed(
+    () => view.value !== null && view.value.screen !== 'close' && view.value.screen !== 'failed',
+  );
+  const lampAway = computed(() => running.value && !lamp.connected);
 
-  /** A version of the list; an update that does not start shows as failed. */
-  async function install(version: string): Promise<void> {
-    try {
-      await firmwareInstall(version);
-    } catch (error) {
-      const failed: Flash = { step: 'failed', error: String(error) };
-      status.value = { ...status.value, flash: failed };
+  /** Looks for the firmware on offer, unless it is known. */
+  async function look(): Promise<void> {
+    await ready;
+    if (!status.value.versions.length && !status.value.checking) {
+      await firmwareCheck();
     }
   }
 
-  /** Follows the backend events. Call once, in the popup or an update window. */
-  async function start(): Promise<void> {
-    await mirror(status, 'firmware-status', firmwareStatus);
-    loaded.value = true;
-  }
-
   return {
+    ready,
     status,
-    loaded,
-    latest,
-    onLamp,
-    newerForLamp,
     updateForLamp,
+    view,
+    running,
+    lampAway,
+    look,
     // The status events bring the result, in order with the other changes.
     check: firmwareCheck,
-    install,
-    cancel: firmwareCancel,
-    start,
+    install: (version: string) => errors.attempt(firmwareInstall(version)),
+    cancel: () => errors.attempt(firmwareCancel()),
+    dismiss: () => errors.attempt(firmwareDismiss()),
   };
 });

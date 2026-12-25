@@ -6,16 +6,15 @@
 // offer. The backend decides (control.rs); the popup shows and asks.
 
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
-import type { ControlStatus } from '@/bindings/ControlStatus';
+import { computed } from 'vue';
 import { controlGet, controlSetMode } from '@/ipc/commands';
-import { mirror } from '@/ipc/events';
+import { useBackendValue } from '@/ipc/events';
 import { useErrorStore } from './errors';
 
 export const useControlStore = defineStore('control', () => {
   const errors = useErrorStore();
 
-  const status = ref<ControlStatus>({
+  const { value: status, ready } = useBackendValue('control-changed', controlGet, {
     mode: null,
     state: null,
     calls: { available: false, in_call: false, imposed: false, back: null },
@@ -32,10 +31,5 @@ export const useControlStore = defineStore('control', () => {
     return errors.attempt(controlSetMode(mode));
   }
 
-  /** Follows the backend events. Call once per window. */
-  function start(): Promise<void> {
-    return mirror(status, 'control-changed', controlGet);
-  }
-
-  return { status, integration, setMode, start };
+  return { ready, status, integration, setMode };
 });
