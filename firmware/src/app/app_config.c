@@ -65,18 +65,16 @@ static const brightness_point_t app_brightness_curve[] = {
 };
 /* clang-format on */
 
-/* The lamp follows a light switched on or off in about 1.5 s: 0.4 s to
- * confirm the change, then a time constant of 0.25 s. */
+/* One step per reading, every 0.4 s: the lamp follows a light switched on or
+ * off in about 1.5 s, the second reading confirming the change. */
 const brightness_config_t app_brightness_config = {
     .curve = app_brightness_curve,
     .curve_points = sizeof app_brightness_curve / sizeof app_brightness_curve[0],
-    .tick_ms = 100,    /* four filter steps per reading of the sensor */
-    .slow_divisor = 8, /* small changes: time constant about 0.75 s */
-    .fast_divisor = 3, /* large ones: about 0.25 s */
-    .large_q8 = 256,   /* large: a factor of 2 */
-    .confirm_ms = 400, /* a hand or a shadow passes faster */
-    .settled_q8 = 32,  /* the fast filter ends within 9 % of the light */
-    .hold_q8 = 8,      /* about 2 %: the sensor noise never moves the lamp */
+    .slow_percent = 41, /* small changes: time constant about 0.75 s */
+    .fast_percent = 80, /* large ones: about 0.25 s */
+    .large_q8 = 256,    /* large: a factor of 2 */
+    .settled_q8 = 32,   /* the fast filter ends within 9 % of the light */
+    .hold_q8 = 8,       /* about 2 %: the sensor noise never moves the lamp */
     .fallback_permille = 500,
 };
 
@@ -91,7 +89,7 @@ const brightness_config_t app_brightness_config = {
  * 2700 K (#FFAD59) through the color calibration below. test_app_config
  * checks each drive against its chromaticity, and the tables of this file. */
 /* clang-format off */
-const palette_builtin_t app_builtin_colors[LAMP_COLOR_COUNT] = {
+const palette_color_t app_builtin_colors[LAMP_COLOR_COUNT] = {
     /* the green LED alone */
     [LAMP_COLOR_GREEN] = { .drive = {     0, 65535,     0 }, .xy = {  9748, 46140 } },
     /* red and green LEDs */

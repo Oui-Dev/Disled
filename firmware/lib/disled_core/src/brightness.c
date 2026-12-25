@@ -7,11 +7,6 @@
 
 #include <stddef.h>
 
-#include "time_utils.h"
-
-/* Readings far apart, after a restart of the sensor, catch up this many ticks at most. */
-#define MAX_TICKS 16u
-
 /* log2(x) in Q8 for x >= 1, Mitchell's approximation: at most 6 % off in lux,
  * which the brightness curve does not show. */
 static int32_t log2_q8(uint32_t x)
@@ -77,7 +72,7 @@ int8_t brightness_auto_bias(const brightness_t *b)
 }
 
 /* Moves the filtered light toward a reading. */
-static void follow(brightness_t *b, int32_t light_q8, uint32_t now_ms)
+static void follow(brightness_t *b, int32_t light_q8)
 {
     const brightness_config_t *cfg = b->config;
     const int32_t difference = light_q8 - b->light_q8;
@@ -94,12 +89,8 @@ static void follow(brightness_t *b, int32_t light_q8, uint32_t now_ms)
          * lamp, even while it follows a light just switched on or off. */
         b->fast = false;
         b->large_sign = sign;
-        b->large_since_ms = now_ms;
         return;
-    } else if (!b->fast) {
-        if (time_elapsed_ms(now_ms, b->large_since_ms) < cfg->confirm_ms) {
-            return;
-        }
+    } else {
         b->fast = true;
     }
     if (size < (int32_t)cfg->settled_q8) {
@@ -109,37 +100,19 @@ static void follow(brightness_t *b, int32_t light_q8, uint32_t now_ms)
     if (size < (int32_t)cfg->hold_q8) {
         return;
     }
-
-    uint32_t ticks = (time_elapsed_ms(now_ms, b->last_ms) + cfg->tick_ms / 2u) / cfg->tick_ms;
-    if (ticks < 1u) {
-        ticks = 1u;
-    } else if (ticks > MAX_TICKS) {
-        ticks = MAX_TICKS;
-    }
-    const int32_t divisor = b->fast ? cfg->fast_divisor : cfg->slow_divisor;
-    for (uint32_t i = 0; i < ticks; i++) {
-        /* Divided, not shifted: shifting a negative value is implementation-defined.
-         * The last steps are one unit each. */
-        const int32_t error = light_q8 - b->light_q8;
-        int32_t step = error / divisor;
-        if (step == 0) {
-            step = (error > 0) ? 1 : ((error < 0) ? -1 : 0);
-        }
-        b->light_q8 += step;
-    }
+    b->light_q8 += difference * (b->fast ? cfg->fast_percent : cfg->slow_percent) / 100;
 }
 
-void brightness_update_lux(brightness_t *b, uint32_t lux_milli, uint32_t now_ms)
+void brightness_update_lux(brightness_t *b, uint32_t lux_milli)
 {
     const int32_t light_q8 = log2_q8(lux_milli);
     if (b->have_lux) {
-        follow(b, light_q8, now_ms);
+        follow(b, light_q8);
     } else {
         /* First reading: start at the target instead of crawling to it. */
         b->have_lux = true;
         b->light_q8 = light_q8;
     }
-    b->last_ms = now_ms;
     b->auto_permille = curve_at(b->config, b->light_q8);
 }
 

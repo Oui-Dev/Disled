@@ -65,7 +65,7 @@ static void cmd_state(int argc, char **argv)
                    app.lamp.on ? "on" : "off", color_name(app.lamp.color),
                    app.lamp.brightness_mode == BRIGHTNESS_MODE_AUTO ? "auto" : "manual",
                    (unsigned)app.lamp.manual_level, (unsigned)app_level_permille());
-    const xy16_t xy = app_lamp_xy();
+    const xy16_t xy = app.palette.slots[app.lamp.color].xy;
     console_printf("color slot %u = xy %u %u /65536", (unsigned)app.lamp.color, (unsigned)xy.x,
                    (unsigned)xy.y);
     console_printf(", touch %s",

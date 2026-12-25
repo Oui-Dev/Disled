@@ -78,7 +78,7 @@ extern const touch_config_t app_touch_config;
 extern const brightness_config_t app_brightness_config;
 /* Each built-in color as LED drive (led_cal.h), its largest channel at
  * COLOR_LINEAR_MAX, with the chromaticity of that drive. */
-extern const palette_builtin_t app_builtin_colors[LAMP_COLOR_COUNT];
+extern const palette_color_t app_builtin_colors[LAMP_COLOR_COUNT];
 extern const power_config_t app_power_config;
 /* The LED calibration (led_cal.h): chromaticity to LED light, then light to
  * duty. */

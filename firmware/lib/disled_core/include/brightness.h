@@ -26,11 +26,9 @@ typedef struct {
 typedef struct {
     const brightness_point_t *curve; /* sorted by lux, at least 2 points */
     uint8_t curve_points;
-    uint16_t tick_ms;           /* the filter takes one step per tick of elapsed time */
-    uint8_t slow_divisor;       /* each step covers 1/divisor of the difference */
-    uint8_t fast_divisor;       /* the same while following a large change */
-    uint16_t large_q8;          /* a difference this large... */
-    uint16_t confirm_ms;        /* ...lasting this long is followed fast */
+    uint8_t slow_percent;       /* a reading covers this share of the difference */
+    uint8_t fast_percent;       /* the same while following a large change */
+    uint16_t large_q8;          /* a difference this large, twice in a row, is followed fast */
     uint16_t settled_q8;        /* the fast filter ends this close to the light */
     uint16_t hold_q8;           /* smaller differences are ignored */
     uint16_t fallback_permille; /* automatic level without a lux reading */
@@ -44,12 +42,10 @@ typedef struct {
     const brightness_config_t *config;
     int8_t bias_percent;
     bool have_lux;
-    bool fast;               /* following a large change */
-    int8_t large_sign;       /* sign of a large difference confirmed or followed, else 0 */
-    uint32_t large_since_ms; /* when that difference appeared */
-    uint32_t last_ms;        /* time of the previous reading */
-    int32_t light_q8;        /* filtered light, log2(lux x 1000) in Q8 */
-    uint16_t auto_permille;  /* curve level of the filtered light, before the bias */
+    bool fast;              /* following a large change */
+    int8_t large_sign;      /* sign of a large difference to confirm or followed, else 0 */
+    int32_t light_q8;       /* filtered light, log2(lux x 1000) in Q8 */
+    uint16_t auto_permille; /* curve level of the filtered light, before the bias */
 } brightness_t;
 
 void brightness_init(brightness_t *b, const brightness_config_t *config);
@@ -58,8 +54,7 @@ void brightness_init(brightness_t *b, const brightness_config_t *config);
 void brightness_set_auto_bias(brightness_t *b, int8_t bias_percent);
 int8_t brightness_auto_bias(const brightness_t *b);
 
-/* New ambient light reading, in lux x 1000, taken at `now_ms`. */
-void brightness_update_lux(brightness_t *b, uint32_t lux_milli, uint32_t now_ms);
+void brightness_update_lux(brightness_t *b, uint32_t lux_milli);
 
 /* The sensor stopped answering: automatic mode falls back to `fallback_permille`. */
 void brightness_lux_lost(brightness_t *b);

@@ -29,10 +29,10 @@ uint32_t power_duty_ma_x10(const power_config_t *config, const uint16_t duty[LED
                            uint16_t full)
 {
     /* duty <= 65535 and every current <= POWER_MAX_MA: 3 * 65535 * 1000 * 10
-     * < 2^32. */
+     * < 2^31. */
     uint32_t sum = 0;
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
         sum += (uint32_t)duty[c] * config->full_scale_ma[c] * 10u;
     }
-    return (sum + full / 2u) / full;
+    return (sum + full - 1u) / full;
 }
