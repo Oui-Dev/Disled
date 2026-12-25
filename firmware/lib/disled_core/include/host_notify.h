@@ -16,23 +16,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "disled_types.h"
-#include "lamp_fsm.h"
 #include "protocol.h"
 
-/* What a STATE message describes, without its sequence number. */
 typedef struct {
-    lamp_state_t lamp;
-    uint8_t applied_percent;
-    usb_link_t link;
-    xy16_t xy; /* changes alone when the host redefines the current color */
-} host_notify_state_t;
-
-typedef struct {
-    host_notify_state_t seen; /* at the last observation */
-    host_notify_state_t sent; /* in the last STATE message */
-    uint16_t state_seq;       /* that of the last STATE message */
-    change_source_t source;   /* of the latest change seen */
+    proto_state_t seen; /* at the last observation: the STATE to send next */
+    proto_state_t sent; /* the last STATE message */
     /* A change of the applied level alone leaves at most this often. */
     uint16_t level_period_ms;
     uint32_t level_sent_ms;
@@ -41,24 +29,18 @@ typedef struct {
 } host_notify_t;
 
 /* `now`: what the lamp shows at boot, which needs no message. */
-void host_notify_init(host_notify_t *n, const host_notify_state_t *now, uint16_t level_period_ms);
+void host_notify_init(host_notify_t *n, const proto_state_t *now, uint16_t level_period_ms);
 
-/* Records what the lamp shows now, `lamp_source` being the cause of the
+/* Records what the lamp shows now, its `source` being the cause of the
  * latest change of the lamp state. Away from a configured link the stream
  * stops, whatever else changed: no host reads it. */
-void host_notify_observe(host_notify_t *n, const host_notify_state_t *now,
-                         change_source_t lamp_source);
+void host_notify_observe(host_notify_t *n, const proto_state_t *now);
 
 /* New content waits since the last STATE, and a change of the level alone
  * has waited its period. */
 bool host_notify_state_due(const host_notify_t *n, uint32_t now_ms);
 
-/* The STATE to send now, as an answer or on its own: the content seen, with
- * the state_seq it takes. */
-proto_state_t host_notify_state(const host_notify_t *n);
-
-/* The STATE of host_notify_state() left at `now_ms`. A send that failed
- * takes no number. */
+/* `seen` left at `now_ms`. A send that failed takes no number. */
 void host_notify_state_sent(host_notify_t *n, uint32_t now_ms);
 
 /* A period of 0 stops the stream; the first sample is due at once. */

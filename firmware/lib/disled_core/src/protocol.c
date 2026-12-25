@@ -5,76 +5,35 @@
  */
 #include "protocol.h"
 
-#include <string.h>
-
+#include "alert.h"
 #include "brightness.h"
+#include "palette.h"
 #include "touch_detector.h"
 
-_Static_assert(PROTO_INFO_SIZE <= PROTO_MAX_BODY_SIZE, "INFO fits one report");
-_Static_assert(PROTO_TELEMETRY_SIZE <= PROTO_MAX_BODY_SIZE, "TELEMETRY fits one report");
-_Static_assert(PROTO_DIAGNOSTICS_SIZE <= PROTO_MAX_BODY_SIZE, "DIAGNOSTICS fits one report");
-_Static_assert(1u + TOUCH_CYCLE_MAX == PROTO_TOUCH_CYCLE_SIZE, "TOUCH_CYCLE: count and slots");
-
-/* Little-endian writer over one payload. */
-typedef struct {
-    uint8_t *payload;
-    size_t pos;
-} writer_t;
-
-static writer_t begin_message(uint8_t payload[PROTO_REPORT_SIZE], uint8_t type, uint8_t seq)
+static bool alert_is_valid(proto_alert_t alert)
 {
-    memset(payload, 0, PROTO_REPORT_SIZE);
-    payload[0] = type;
-    payload[1] = seq;
-    const writer_t w = { payload, PROTO_HEADER_SIZE };
-    return w;
+    /* A count of 0 stops the alert, whatever the period. */
+    return alert.count == 0u ||
+           (alert.count <= ALERT_COUNT_MAX && alert.period_ms >= ALERT_PERIOD_MIN_MS &&
+            alert.period_ms <= ALERT_PERIOD_MAX_MS);
 }
 
-static void end_message(writer_t *w)
+/* The built-in colors never change. */
+static bool new_color_is_valid(proto_color_t color)
 {
-    w->payload[2] = (uint8_t)(w->pos - PROTO_HEADER_SIZE);
+    return color.slot >= LAMP_COLOR_COUNT && color.slot < LAMP_SLOT_COUNT &&
+           palette_color_is_valid(color.xy);
 }
 
-static void put_u8(writer_t *w, uint8_t value)
+proto_status_t proto_check_command(const proto_report_t *command)
 {
-    w->payload[w->pos++] = value;
-}
+    const proto_body_t *body = &command->body;
+    size_t needed = 0; /* bytes of body */
+    bool valid = true;
 
-static void put_u16(writer_t *w, uint16_t value)
-{
-    put_u8(w, (uint8_t)(value & 0xFFu));
-    put_u8(w, (uint8_t)(value >> 8));
-}
-
-static void put_u32(writer_t *w, uint32_t value)
-{
-    put_u16(w, (uint16_t)(value & 0xFFFFu));
-    put_u16(w, (uint16_t)(value >> 16));
-}
-
-static uint16_t get_u16(const uint8_t *bytes)
-{
-    return (uint16_t)(bytes[0] | ((uint16_t)bytes[1] << 8));
-}
-
-/* Two's complement to a signed value without an implementation-defined conversion. */
-static int32_t get_i8(const uint8_t *bytes)
-{
-    return (bytes[0] < 0x80u) ? (int32_t)bytes[0] : (int32_t)bytes[0] - 256;
-}
-
-proto_status_t proto_decode_command(const uint8_t payload[PROTO_REPORT_SIZE],
-                                    proto_command_t *command)
-{
-    command->type = payload[0];
-    command->seq = payload[1];
-    const uint8_t length = payload[2];
-    const uint8_t *body = &payload[PROTO_HEADER_SIZE];
-
-    if (length > PROTO_MAX_BODY_SIZE) {
+    if (command->length > PROTO_MAX_BODY_SIZE) {
         return PROTO_ERR_BAD_LENGTH;
     }
-
     switch (command->type) {
         case PROTO_CMD_GET_INFO:
         case PROTO_CMD_GET_STATE:
@@ -83,280 +42,49 @@ proto_status_t proto_decode_command(const uint8_t payload[PROTO_REPORT_SIZE],
         case PROTO_CMD_SELF_TEST:
         case PROTO_CMD_GET_TOUCH_CYCLE:
         case PROTO_CMD_GET_GAMUT:
-            return PROTO_OK;
-
-        case PROTO_CMD_SET_STATE: {
-            if (length < PROTO_SET_STATE_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            /* Fields that are not selected are ignored, whatever their value. */
-            if ((body[0] & LAMP_FIELD_POWER) != 0u && body[1] > 1u) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            lamp_request_t *request = &command->body.set_state;
-            request->fields = body[0];
-            request->on = body[1] != 0u;
-            request->color = body[2];
-            request->brightness_mode = (brightness_mode_t)body[3];
-            request->manual_level = body[4];
-            request->touch_mode = (touch_mode_t)body[5];
-            return lamp_request_is_valid(request) ? PROTO_OK : PROTO_ERR_BAD_VALUE;
-        }
-
-        case PROTO_CMD_SET_TELEMETRY: {
-            if (length < PROTO_SET_TELEMETRY_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const uint16_t period = get_u16(body);
-            if (period != 0u && period < PROTO_TELEMETRY_MIN_MS) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.telemetry_period_ms = period;
-            return PROTO_OK;
-        }
-
-        case PROTO_CMD_SET_AUTO_BIAS: {
-            if (length < PROTO_SET_AUTO_BIAS_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const int32_t bias = get_i8(body);
-            if (bias < BRIGHTNESS_BIAS_MIN || bias > BRIGHTNESS_BIAS_MAX) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.auto_bias = (int8_t)bias;
-            return PROTO_OK;
-        }
-
-        case PROTO_CMD_SET_COLOR: {
-            if (length < PROTO_SET_COLOR_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const xy16_t color = { get_u16(&body[1]), get_u16(&body[3]) };
-            /* The built-in colors never change. */
-            if (body[0] < LAMP_COLOR_COUNT || body[0] >= LAMP_SLOT_COUNT ||
-                !palette_color_is_valid(color)) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.set_color.slot = body[0];
-            command->body.set_color.color = color;
-            return PROTO_OK;
-        }
-
+            break;
+        case PROTO_CMD_SET_STATE:
+            needed = sizeof body->set_state;
+            valid = lamp_request_is_valid(&body->set_state);
+            break;
+        case PROTO_CMD_SET_TELEMETRY:
+            needed = sizeof body->set_telemetry;
+            valid = body->set_telemetry.period_ms == 0u ||
+                    body->set_telemetry.period_ms >= PROTO_TELEMETRY_MIN_MS;
+            break;
+        case PROTO_CMD_SET_AUTO_BIAS:
+            needed = sizeof body->set_auto_bias;
+            valid = body->set_auto_bias.bias >= BRIGHTNESS_BIAS_MIN &&
+                    body->set_auto_bias.bias <= BRIGHTNESS_BIAS_MAX;
+            break;
+        case PROTO_CMD_SET_COLOR:
+            needed = sizeof body->set_color;
+            valid = new_color_is_valid(body->set_color);
+            break;
         case PROTO_CMD_GET_COLOR:
-            if (length < PROTO_GET_COLOR_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            if (body[0] >= LAMP_SLOT_COUNT) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.color_slot = body[0];
-            return PROTO_OK;
-
+            needed = sizeof body->get_color;
+            valid = body->get_color.slot < LAMP_SLOT_COUNT;
+            break;
         case PROTO_CMD_SET_TOUCH_CYCLE: {
-            if (length < 1u) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const uint8_t count = body[0];
-            if (count == 0u || count > TOUCH_CYCLE_MAX) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            if (length < 1u + count) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            /* Every slot passes here; the application knows which hold a color. */
-            touch_cycle_t *cycle = &command->body.touch_cycle;
-            const uint32_t every_slot = (1u << LAMP_SLOT_COUNT) - 1u;
-            return touch_cycle_set(cycle, &body[1], count, every_slot) ? PROTO_OK
-                                                                       : PROTO_ERR_BAD_VALUE;
+            const uint8_t count = body->set_touch_cycle.count;
+            needed = 1u + ((count <= TOUCH_CYCLE_MAX) ? count : 0u);
+            valid = touch_cycle_is_valid(&body->set_touch_cycle);
+            break;
         }
-
-        case PROTO_CMD_ALERT: {
-            if (length < PROTO_ALERT_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const uint8_t count = body[0];
-            const uint16_t period = get_u16(&body[1]);
-            /* A count of 0 stops the alert, whatever the period. */
-            if (count > ALERT_COUNT_MAX ||
-                (count > 0u && (period < ALERT_PERIOD_MIN_MS || period > ALERT_PERIOD_MAX_MS))) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.alert.count = count;
-            command->body.alert.period_ms = period;
-            return PROTO_OK;
-        }
-
-        case PROTO_CMD_SET_TOUCH_SENSITIVITY: {
-            if (length < PROTO_SET_TOUCH_SENSITIVITY_SIZE) {
-                return PROTO_ERR_BAD_LENGTH;
-            }
-            const int32_t percent = get_i8(body);
-            if (percent < TOUCH_SENSITIVITY_MIN || percent > TOUCH_SENSITIVITY_MAX) {
-                return PROTO_ERR_BAD_VALUE;
-            }
-            command->body.touch_sensitivity = (int8_t)percent;
-            return PROTO_OK;
-        }
-
+        case PROTO_CMD_ALERT:
+            needed = sizeof body->alert;
+            valid = alert_is_valid(body->alert);
+            break;
+        case PROTO_CMD_SET_TOUCH_SENSITIVITY:
+            needed = sizeof body->set_touch_sensitivity;
+            valid = body->set_touch_sensitivity.percent >= TOUCH_SENSITIVITY_MIN &&
+                    body->set_touch_sensitivity.percent <= TOUCH_SENSITIVITY_MAX;
+            break;
         default:
             return PROTO_ERR_UNKNOWN_COMMAND;
     }
-}
-
-void proto_encode_info(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, const proto_info_t *info)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_INFO, seq);
-    put_u8(&w, PROTO_VERSION_MAJOR);
-    put_u8(&w, PROTO_VERSION_MINOR);
-    put_u8(&w, info->fw_major);
-    put_u8(&w, info->fw_minor);
-    put_u8(&w, info->fw_patch);
-    put_u8(&w, info->board_revision);
-    for (size_t i = 0; i < sizeof info->uid; i++) {
-        put_u8(&w, info->uid[i]);
+    if (command->length < needed) {
+        return PROTO_ERR_BAD_LENGTH;
     }
-    put_u32(&w, info->capabilities);
-    put_u8(&w, (uint8_t)info->reset_cause);
-    put_u8(&w, info->flags);
-    put_u32(&w, info->fault_mcause);
-    put_u32(&w, info->fault_mepc);
-    /* begin_message zeroed the field, which pads a shorter version. */
-    for (size_t i = 0; i < PROTO_FW_VERSION_SIZE && info->fw_version[i] != '\0'; i++) {
-        w.payload[w.pos + i] = (uint8_t)info->fw_version[i];
-    }
-    w.pos += PROTO_FW_VERSION_SIZE;
-    end_message(&w);
-}
-
-void proto_encode_state(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, const proto_state_t *state)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_STATE, seq);
-    put_u16(&w, state->state_seq);
-    put_u8(&w, state->lamp.on ? 1u : 0u);
-    put_u8(&w, state->lamp.color);
-    put_u8(&w, (uint8_t)state->lamp.brightness_mode);
-    put_u8(&w, state->lamp.manual_level);
-    put_u8(&w, state->applied_percent);
-    put_u8(&w, (uint8_t)state->link);
-    put_u8(&w, (uint8_t)state->source);
-    put_u8(&w, (uint8_t)state->lamp.touch_mode);
-    put_u16(&w, state->xy.x);
-    put_u16(&w, state->xy.y);
-    end_message(&w);
-}
-
-void proto_encode_telemetry(uint8_t payload[PROTO_REPORT_SIZE], const proto_telemetry_t *telemetry)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_TELEMETRY, 0u);
-    put_u32(&w, telemetry->uptime_ms);
-    put_u16(&w, telemetry->touch_raw);
-    put_u16(&w, telemetry->touch_value);
-    put_u16(&w, telemetry->touch_baseline);
-    put_u16(&w, (uint16_t)telemetry->touch_delta_permille);
-    put_u8(&w, telemetry->touch_state);
-    put_u32(&w, telemetry->lux_centi);
-    put_u16(&w, telemetry->als_raw);
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        put_u16(&w, telemetry->duty[i]);
-    }
-    put_u16(&w, telemetry->led_current_ma_x10);
-    put_u16(&w, telemetry->cap_ma);
-    put_u8(&w, (uint8_t)telemetry->link);
-    put_u16(&w, telemetry->level_permille);
-    end_message(&w);
-}
-
-void proto_encode_diagnostics(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                              const proto_diagnostics_t *diagnostics)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_DIAGNOSTICS, seq);
-    put_u32(&w, diagnostics->uptime_ms);
-    put_u16(&w, diagnostics->boots);
-    put_u16(&w, diagnostics->watchdog_resets);
-    put_u16(&w, diagnostics->faults);
-    put_u32(&w, diagnostics->fault_mcause);
-    put_u32(&w, diagnostics->fault_mepc);
-    put_u32(&w, diagnostics->fault_mtval);
-    put_u16(&w, diagnostics->stack_free_min);
-    put_u16(&w, diagnostics->i2c_errors);
-    put_u16(&w, diagnostics->light_sensor_probes);
-    put_u16(&w, diagnostics->touch_samples_lost);
-    put_u16(&w, diagnostics->touch_recalibrations);
-    put_u16(&w, diagnostics->usb_suspends);
-    put_u8(&w, (uint8_t)diagnostics->auto_bias);
-    put_u8(&w, diagnostics->flags);
-    put_u8(&w, (uint8_t)diagnostics->touch_sensitivity);
-    end_message(&w);
-}
-
-void proto_encode_self_test_result(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                                   const proto_self_test_result_t *result)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_SELF_TEST_RESULT, seq);
-    put_u8(&w, result->results);
-    put_u32(&w, result->lux_centi);
-    put_u16(&w, result->touch_baseline);
-    put_u16(&w, (uint16_t)result->touch_peak_permille);
-    end_message(&w);
-}
-
-void proto_encode_ack(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t command_type)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_ACK, seq);
-    put_u8(&w, command_type);
-    end_message(&w);
-}
-
-void proto_encode_error(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t command_type,
-                        proto_status_t error)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_ERROR, seq);
-    put_u8(&w, command_type);
-    put_u8(&w, (uint8_t)error);
-    end_message(&w);
-}
-
-void proto_encode_color(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t slot, xy16_t color)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_COLOR, seq);
-    put_u8(&w, slot);
-    put_u16(&w, color.x);
-    put_u16(&w, color.y);
-    end_message(&w);
-}
-
-void proto_encode_gamut(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                        const xy16_t gamut[LED_CHANNEL_COUNT])
-{
-    writer_t w = begin_message(payload, PROTO_MSG_GAMUT, seq);
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        put_u16(&w, gamut[i].x);
-        put_u16(&w, gamut[i].y);
-    }
-    end_message(&w);
-}
-
-void proto_encode_touch_cycle(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                              const touch_cycle_t *cycle)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_TOUCH_CYCLE, seq);
-    put_u8(&w, cycle->count);
-    for (size_t i = 0; i < TOUCH_CYCLE_MAX; i++) {
-        put_u8(&w, cycle->slots[i]); /* zero past the count */
-    }
-    end_message(&w);
-}
-
-void proto_encode_alert_done(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t reason)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_ALERT_DONE, seq);
-    put_u8(&w, reason);
-    end_message(&w);
-}
-
-void proto_encode_touch(uint8_t payload[PROTO_REPORT_SIZE], uint8_t press)
-{
-    writer_t w = begin_message(payload, PROTO_MSG_TOUCH, 0u);
-    put_u8(&w, press);
-    end_message(&w);
+    return valid ? PROTO_OK : PROTO_ERR_BAD_VALUE;
 }

@@ -29,7 +29,7 @@ call, the app chooses its color.
 | USB | `src/usb/` | bsp, TinyUSB, core | descriptors, link state, HID queues, CDC stream |
 | Drivers | `src/drivers/` | bsp, SDK | LED PWM, TouchKey, I2C, VEML7700 |
 | Board support | `src/bsp/` | SDK | pin map, clocks, time base, watchdog, unique ID, faults |
-| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, protocol codec and the messages the lamp sends on its own, self-test, auto-off, scheduler, formatter, assertions |
+| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test, auto-off, scheduler, formatter, assertions |
 
 Only `src/bsp/ch32.h` includes the vendor device header. The core never
 includes an SDK header, so it builds natively and runs under Unity in CI.
@@ -202,8 +202,9 @@ release of a press that outlived the breaths.
 - `pio test -e native_app` runs the application itself, `app.c` and
   `app_host.c`, on faked hardware (`firmware/test/test_app`): scenarios of
   [behavior.md](behavior.md), seen from the host, the lid and the LED.
-- The protocol tests check the codec byte for byte against
-  `protocol/vectors/v3.json`, the same file the app tests use.
+- The structs of `protocol.h` are the bytes of the wire. The protocol tests
+  check them byte for byte against `protocol/vectors/v3.json`, the same file
+  the app tests use.
 - `pio check` runs cppcheck on `src/` and the core, in both builds, at every
   severity.
 - [bringup.md](bringup.md) lists the checks on a real board.

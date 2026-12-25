@@ -17,6 +17,7 @@
 /* Every color the app offers: the 4 built-in ones and up to 5 custom ones. */
 #define TOUCH_CYCLE_MAX 9u
 
+/* On the wire as it is (protocol.h). */
 typedef struct {
     uint8_t count;                  /* 1 to TOUCH_CYCLE_MAX */
     uint8_t slots[TOUCH_CYCLE_MAX]; /* color slots in order, zero past `count` */
@@ -25,10 +26,7 @@ typedef struct {
 /* Green, orange, red. */
 void touch_cycle_init(touch_cycle_t *cycle);
 
-/* Replaces the cycle with `count` colors, 1 to TOUCH_CYCLE_MAX, each one
- * defined (bit per slot in `defined`) and none twice. Otherwise returns false
- * and changes nothing. */
-bool touch_cycle_set(touch_cycle_t *cycle, const uint8_t *slots, uint32_t count, uint32_t defined);
+bool touch_cycle_is_valid(const touch_cycle_t *cycle);
 
 /* The color after `color`: the next one in the cycle, the first one after the
  * last, and the first one from a color outside the cycle. */

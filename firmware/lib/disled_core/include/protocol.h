@@ -3,10 +3,8 @@
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
- * Codec of the USB HID protocol v3.0 (protocol/README.md), without I/O. A
- * payload is [0] type, [1] seq, [2] body length, then the body, zero padded,
- * with multi-byte fields in little-endian. INFO starts with the protocol
- * version, as in versions 1 and 2, so that a host tells them apart.
+ * The reports of the USB HID protocol v3.0 (protocol/README.md): the packed
+ * structs are the bytes of the wire, little-endian as this chip is.
  */
 #ifndef DISLED_PROTOCOL_H
 #define DISLED_PROTOCOL_H
@@ -15,10 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "alert.h"
 #include "disled_types.h"
 #include "lamp_fsm.h"
-#include "palette.h"
 #include "touch_cycle.h"
 
 #define PROTO_VERSION_MAJOR 3u
@@ -31,7 +27,7 @@
 
 /* Payload bytes of one report, after the report ID. */
 #define PROTO_REPORT_SIZE   63u
-#define PROTO_HEADER_SIZE   3u
+#define PROTO_HEADER_SIZE   3u /* type, seq, length */
 #define PROTO_MAX_BODY_SIZE (PROTO_REPORT_SIZE - PROTO_HEADER_SIZE)
 
 /* 0x09 and 0x0F, and capability bits 5 and 10, are reserved (protocol/README.md). */
@@ -67,20 +63,6 @@
 #define PROTO_MSG_ACK              0x8Eu
 #define PROTO_MSG_ERROR            0x8Fu
 
-/* Body sizes. */
-#define PROTO_SET_STATE_SIZE             6u
-#define PROTO_SET_TOUCH_SENSITIVITY_SIZE 1u
-#define PROTO_DIAGNOSTICS_SIZE           37u
-#define PROTO_SET_TELEMETRY_SIZE         2u
-#define PROTO_INFO_SIZE                  56u
-#define PROTO_TELEMETRY_SIZE             32u
-#define PROTO_SET_AUTO_BIAS_SIZE         1u
-#define PROTO_SELF_TEST_RESULT_SIZE      9u
-#define PROTO_SET_COLOR_SIZE             5u
-#define PROTO_GET_COLOR_SIZE             1u
-#define PROTO_TOUCH_CYCLE_SIZE           10u
-#define PROTO_ALERT_SIZE                 3u
-
 /* INFO capabilities. */
 #define PROTO_CAP_TELEMETRY         (1u << 0)
 #define PROTO_CAP_DEBUG_CONSOLE     (1u << 1)
@@ -112,8 +94,6 @@
 #define PROTO_DIAG_FLAG_LIGHT_SENSOR (1u << 0)
 #define PROTO_DIAG_FLAG_CRYSTAL      (1u << 1)
 
-#define PROTO_FW_VERSION_SIZE 24u
-
 /* Shortest telemetry period, in ms (0 stops the stream). */
 #define PROTO_TELEMETRY_MIN_MS 20u
 
@@ -126,78 +106,65 @@ typedef enum {
     PROTO_ERR_LAMP_OFF = 5, /* no alert while the lamp is off */
 } proto_status_t;
 
-typedef struct {
-    uint8_t type;
-    uint8_t seq;
-    union {
-        lamp_request_t set_state;
-        uint16_t telemetry_period_ms;
-        int8_t auto_bias; /* percent */
-        struct {
-            uint8_t slot; /* a custom slot: LAMP_COLOR_COUNT and up */
-            xy16_t color; /* a chromaticity, or 0, 0 to empty the slot */
-        } set_color;
-        uint8_t color_slot; /* GET_COLOR */
-        /* Slots in range and none twice; the application checks they hold
-         * a color. */
-        touch_cycle_t touch_cycle;
-        struct {
-            uint8_t count; /* breaths; 0 stops a running alert */
-            uint16_t period_ms;
-        } alert;
-        int8_t touch_sensitivity; /* percent */
-    } body;
-} proto_command_t;
+#define PROTO_PACKED __attribute__((packed))
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the structs are the bytes of the wire");
 
-typedef struct {
-    uint8_t fw_major;
-    uint8_t fw_minor;
-    uint8_t fw_patch;
+typedef struct PROTO_PACKED {
+    uint8_t protocol[2]; /* major, minor: first in every version */
+    uint8_t firmware[3]; /* major, minor, patch */
     uint8_t board_revision;
     uint8_t uid[12];
-    uint32_t capabilities;
-    reset_cause_t reset_cause;
-    uint8_t flags;
-    uint32_t fault_mcause;
-    uint32_t fault_mepc;
-    const char *fw_version; /* truncated to PROTO_FW_VERSION_SIZE */
+    uint32_t capabilities; /* PROTO_CAP_* */
+    uint8_t reset_cause;   /* reset_cause_t */
+    uint8_t flags;         /* PROTO_INFO_FLAG_* */
+    struct PROTO_PACKED {
+        uint32_t mcause;
+        uint32_t mepc;
+    } fault; /* zeros without a fault */
+    char firmware_version[24] __attribute__((nonstring));
 } proto_info_t;
 
-typedef struct {
+typedef struct PROTO_PACKED {
     uint16_t state_seq;
-    lamp_state_t lamp;
-    uint8_t applied_percent;
-    usb_link_t link;
-    change_source_t source;
+    uint8_t on;
+    uint8_t color;           /* palette slot */
+    uint8_t brightness_mode; /* brightness_mode_t */
+    uint8_t manual_level;    /* percent */
+    uint8_t applied_level;   /* percent */
+    uint8_t link;            /* usb_link_t */
+    uint8_t source;          /* change_source_t */
+    uint8_t touch_mode;      /* touch_mode_t */
     /* The chromaticity of the slot: as the host set it, or that of a
      * built-in color. */
     xy16_t xy;
 } proto_state_t;
 
-typedef struct {
+typedef struct PROTO_PACKED {
     uint32_t uptime_ms;
     uint16_t touch_raw;
     uint16_t touch_value;
     uint16_t touch_baseline;
     int16_t touch_delta_permille;
-    uint8_t touch_state;
+    uint8_t touch_state; /* touch_state_t */
     uint32_t lux_centi;
     uint16_t als_raw;
-    uint16_t duty[LED_CHANNEL_COUNT];
+    uint16_t duty[LED_CHANNEL_COUNT]; /* whole timer ticks */
     uint16_t led_current_ma_x10;
     uint16_t cap_ma;
-    usb_link_t link;
+    uint8_t link; /* usb_link_t */
     uint16_t level_permille;
 } proto_telemetry_t;
 
-typedef struct {
+typedef struct PROTO_PACKED {
     uint32_t uptime_ms;
     uint16_t boots;           /* since power-up */
     uint16_t watchdog_resets; /* since power-up */
     uint16_t faults;          /* since power-up */
-    uint32_t fault_mcause;    /* last fault, 0 without fault */
-    uint32_t fault_mepc;
-    uint32_t fault_mtval;
+    struct PROTO_PACKED {
+        uint32_t mcause;
+        uint32_t mepc;
+        uint32_t mtval;
+    } last_fault;            /* since power-up, zeros without a fault */
     uint16_t stack_free_min; /* bytes, since boot */
     uint16_t i2c_errors;
     uint16_t light_sensor_probes;
@@ -209,39 +176,96 @@ typedef struct {
     int8_t touch_sensitivity; /* percent */
 } proto_diagnostics_t;
 
-typedef struct {
+typedef struct PROTO_PACKED {
     uint8_t results; /* SELF_TEST_* bits (self_test.h) */
     uint32_t lux_centi;
     uint16_t touch_baseline;
     int16_t touch_peak_permille;
 } proto_self_test_result_t;
 
-/* Extra body bytes are ignored, so that newer hosts can extend a command. On
- * error, `command->type` and `command->seq` are still set, for the reply. */
-proto_status_t proto_decode_command(const uint8_t payload[PROTO_REPORT_SIZE],
-                                    proto_command_t *command);
+typedef struct PROTO_PACKED {
+    uint8_t slot;
+    xy16_t xy; /* a chromaticity, or 0, 0 for an empty slot */
+} proto_color_t;
 
-void proto_encode_info(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, const proto_info_t *info);
-void proto_encode_state(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                        const proto_state_t *state);
-void proto_encode_telemetry(uint8_t payload[PROTO_REPORT_SIZE], const proto_telemetry_t *telemetry);
-void proto_encode_diagnostics(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                              const proto_diagnostics_t *diagnostics);
-void proto_encode_self_test_result(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                                   const proto_self_test_result_t *result);
-void proto_encode_ack(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t command_type);
-void proto_encode_error(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t command_type,
-                        proto_status_t error);
-void proto_encode_color(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t slot,
-                        xy16_t color);
-/* The chromaticities of the red, green and blue LEDs. */
-void proto_encode_gamut(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                        const xy16_t gamut[LED_CHANNEL_COUNT]);
-void proto_encode_touch_cycle(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq,
-                              const touch_cycle_t *cycle);
-/* `seq` is that of the ALERT command; `reason` one of PROTO_ALERT_*. */
-void proto_encode_alert_done(uint8_t payload[PROTO_REPORT_SIZE], uint8_t seq, uint8_t reason);
-/* Unsolicited, with a seq of 0; `press` one of PROTO_PRESS_*. */
-void proto_encode_touch(uint8_t payload[PROTO_REPORT_SIZE], uint8_t press);
+typedef struct PROTO_PACKED {
+    xy16_t red;
+    xy16_t green;
+    xy16_t blue;
+} proto_gamut_t;
+
+typedef struct PROTO_PACKED {
+    uint8_t count; /* breaths; 0 stops a running alert */
+    uint16_t period_ms;
+} proto_alert_t;
+
+typedef union PROTO_PACKED {
+    /* From the host to the device. */
+    lamp_request_t set_state;
+    struct PROTO_PACKED {
+        uint16_t period_ms; /* 0 stops the stream */
+    } set_telemetry;
+    struct {
+        int8_t bias; /* percent */
+    } set_auto_bias;
+    proto_color_t set_color;
+    struct {
+        uint8_t slot;
+    } get_color;
+    touch_cycle_t set_touch_cycle; /* a host may end it after its last slot */
+    proto_alert_t alert;
+    struct {
+        int8_t percent;
+    } set_touch_sensitivity;
+
+    /* From the device to the host. */
+    proto_info_t info;
+    proto_state_t state;
+    proto_telemetry_t telemetry;
+    proto_diagnostics_t diagnostics;
+    proto_self_test_result_t self_test_result;
+    proto_color_t color;
+    touch_cycle_t touch_cycle;
+    struct {
+        uint8_t reason; /* PROTO_ALERT_* */
+    } alert_done;
+    struct {
+        uint8_t press; /* PROTO_PRESS_* */
+    } touch;
+    proto_gamut_t gamut;
+    struct {
+        uint8_t command;
+    } ack;
+    struct {
+        uint8_t command;
+        uint8_t error; /* proto_status_t */
+    } error;
+
+    uint8_t bytes[PROTO_MAX_BODY_SIZE]; /* the room of a report */
+} proto_body_t;
+
+typedef struct PROTO_PACKED {
+    uint8_t type; /* PROTO_CMD_* or PROTO_MSG_* */
+    uint8_t seq;
+    uint8_t length; /* of the body; zeros follow it */
+    proto_body_t body;
+} proto_report_t;
+
+_Static_assert(sizeof(proto_report_t) == PROTO_REPORT_SIZE, "every body fits one report");
+_Static_assert(sizeof(proto_info_t) == 56u, "INFO body");
+_Static_assert(sizeof(proto_state_t) == 14u, "STATE body");
+_Static_assert(sizeof(proto_telemetry_t) == 32u, "TELEMETRY body");
+_Static_assert(sizeof(proto_diagnostics_t) == 37u, "DIAGNOSTICS body");
+_Static_assert(sizeof(proto_self_test_result_t) == 9u, "SELF_TEST_RESULT body");
+_Static_assert(sizeof(proto_color_t) == 5u, "SET_COLOR and COLOR bodies");
+_Static_assert(sizeof(proto_gamut_t) == 12u, "GAMUT body");
+_Static_assert(sizeof(proto_alert_t) == 3u, "ALERT body");
+_Static_assert(sizeof(lamp_request_t) == 6u, "SET_STATE body");
+_Static_assert(sizeof(touch_cycle_t) == 10u, "SET_TOUCH_CYCLE and TOUCH_CYCLE bodies");
+
+/* PROTO_OK for a known command with a valid body, the error to answer
+ * otherwise. Extra body bytes are ignored, so that newer hosts can extend a
+ * command. The application checks that the slots hold a color. */
+proto_status_t proto_check_command(const proto_report_t *command);
 
 #endif /* DISLED_PROTOCOL_H */

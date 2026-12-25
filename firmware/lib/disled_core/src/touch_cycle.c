@@ -15,33 +15,21 @@ void touch_cycle_init(touch_cycle_t *cycle)
     };
 }
 
-static bool is_valid(const uint8_t *slots, uint32_t count, uint32_t defined)
+bool touch_cycle_is_valid(const touch_cycle_t *cycle)
 {
-    if (count == 0u || count > TOUCH_CYCLE_MAX) {
+    if (cycle->count == 0u || cycle->count > TOUCH_CYCLE_MAX) {
         return false;
     }
     uint32_t seen = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if (slots[i] >= LAMP_SLOT_COUNT) {
+    for (uint32_t i = 0; i < cycle->count; i++) {
+        if (cycle->slots[i] >= LAMP_SLOT_COUNT) {
             return false;
         }
-        const uint32_t bit = 1u << slots[i];
-        if ((defined & bit) == 0u || (seen & bit) != 0u) {
+        const uint32_t bit = 1u << cycle->slots[i];
+        if ((seen & bit) != 0u) {
             return false;
         }
         seen |= bit;
-    }
-    return true;
-}
-
-bool touch_cycle_set(touch_cycle_t *cycle, const uint8_t *slots, uint32_t count, uint32_t defined)
-{
-    if (!is_valid(slots, count, defined)) {
-        return false;
-    }
-    *cycle = (touch_cycle_t){ .count = (uint8_t)count };
-    for (uint32_t i = 0; i < count; i++) {
-        cycle->slots[i] = slots[i];
     }
     return true;
 }
