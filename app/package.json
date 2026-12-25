@@ -6,7 +6,7 @@
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
-    "node": "^26.13.1",
+    "node": "^26.15.1",
     "npm": "^11.21.3"
   },
   "scripts": {
@@ -20,29 +20,29 @@
     "bindings": "cargo test --workspace export_bindings"
   },
   "dependencies": {
-    "@nuxt/ui": "^4.13.1",
-    "@tanstack/charts": "^1.5.0",
+    "@nuxt/ui": "^4.13.3",
+    "@tanstack/charts": "^1.6.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@vueuse/core": "^14.4.0",
     "hyphen": "^1.14.1",
-    "pinia": "^4.1.0",
+    "pinia": "^4.1.1",
     "reka-ui": "^2.11.0",
     "tailwindcss": "^4.3.5",
-    "vue": "^3.5.47",
-    "vue-i18n": "^11.4.26"
+    "vue": "^3.5.48",
+    "vue-i18n": "^11.5.3"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@iconify-json/lucide": "^1.2.164",
-    "@intlify/unplugin-vue-i18n": "^11.2.9",
-    "@tauri-apps/cli": "^2.13.0",
+    "@biomejs/biome": "^2.6.12",
+    "@iconify-json/lucide": "^1.2.169",
+    "@intlify/unplugin-vue-i18n": "^11.2.10",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26",
-    "@vitejs/plugin-vue": "^6.1.1",
-    "fontless": "^1.4.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "fontless": "^1.4.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.0"
+    "vue-tsc": "^3.4.4"
   }
 }

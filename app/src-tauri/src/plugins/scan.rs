@@ -54,9 +54,7 @@ impl Cache {
         {
             return Ok(digest.clone());
         }
-        let mut hasher = Sha256::new();
-        io::copy(&mut File::open(path)?, &mut hasher)?;
-        let digest = hex(&hasher.finalize());
+        let digest = hex(&Sha256::digest(fs::read(path)?));
         self.files
             .insert(path.to_owned(), (metadata.len(), modified, digest.clone()));
         Ok(digest)
