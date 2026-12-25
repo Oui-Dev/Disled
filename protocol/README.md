@@ -274,7 +274,7 @@ the protocol major.
 | 23 | 1 | flags: bit 0 debug build, bit 1 a fault occurred before the last reset |
 | 24 | 4 | fault `mcause` (0 without fault) |
 | 28 | 4 | fault `mepc` (0 without fault) |
-| 32 | 24 | firmware version text (`git describe`), zero padded, not terminated when 24 characters long |
+| 32 | 24 | firmware version text, `X.Y.Z` for a release, followed by its commit for any other build; zero padded, not terminated when 24 characters long |
 
 Capabilities:
 

@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 The Disled contributors
+name: installers
+
+# Builds the installers of the app, for a pull request and for a release alike.
+# It holds no secret: release.yml signs and publishes the files.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to build, that of the event by default
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            files: nsis/*.exe
+          - os: macos-15
+            files: dmg/Disled_*
+          # The .deb needs the glibc of this system: with another runner,
+          # change its libc6 in tauri.conf.json and the user guide.
+          - os: ubuntu-24.04
+            files: deb/*.deb
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-app
+
+      # The app runs it to flash the lamp. Tauri wants it named after the target.
+      - name: wchisp
+        env:
+          # Like the app, with no dependency on the Visual C++ runtime DLLs.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+        run: |
+          cargo install "wchisp@$(cat src-tauri/third-party/wchisp/VERSION)" --locked
+          target=$(rustc --print host-tuple)
+          ext=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          mkdir -p src-tauri/binaries
+          cp "${CARGO_HOME:-$HOME/.cargo}/bin/wchisp$ext" "src-tauri/binaries/wchisp-$target$ext"
+
+      - name: Build
+        env:
+          # On CI, Tauri skips the Finder layout of the disk image, its
+          # background and icon positions, unless told to keep it.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+        run: npm run tauri build -- --config src-tauri/tauri.wchisp.conf.json
+
+      - uses: ./.github/actions/macos-bundle
+        if: runner.os == 'macOS'
+
+      # What the updater installs on macOS. Tauri makes it only with the update key.
+      - name: Archive of the macOS app
+        if: runner.os == 'macOS'
+        working-directory: target/release/bundle
+        env:
+          COPYFILE_DISABLE: "1" # no AppleDouble files (._*)
+        run: |
+          archive="dmg/$(basename dmg/Disled_*.dmg .dmg).app.tar.gz"
+          tar -czf "$archive" -C macos Disled.app
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Disled.app"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: disled-app-${{ runner.os }}
+          path: target/release/bundle/${{ matrix.files }}
+          if-no-files-found: error
+          overwrite: true

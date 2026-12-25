@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 The Disled contributors
 name: firmware
 
-# Checks of the pull requests into main that are ready for review, drafts
-# aside. The release workflow makes the release builds.
+# Checks and builds the firmware, for the pull requests into main that are
+# ready for review, drafts aside, and for the releases (release.yml).
 on:
   pull_request:
     branches: [main]
@@ -12,28 +12,38 @@ on:
       - "firmware/**"
       - "protocol/**"
       - ".github/workflows/firmware.yml"
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to check and build, that of the event by default
+        type: string
 
 permissions:
   contents: read
 
-# A new push to the pull request cancels the checks of the previous one.
+# A new push to the pull request cancels the checks of the previous one. With
+# github.workflow, the name of the caller, a release would cancel itself.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: firmware-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   firmware:
     if: ${{ !github.event.pull_request.draft }}
-    # The runner of the release build, so the same compiler.
     runs-on: ubuntu-24.04
+    env:
+      # Someone has looked at this commit, the head of the branch gcc15 of
+      # Community-PIO-CH32V/toolchain-riscv-linux. Another one stops the build.
+      COMPILER: f0add552558ff64822d6b44512c10dfe8ed9cd4f
     defaults:
       run:
         working-directory: firmware
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
           submodules: true
-          fetch-depth: 0 # git describe needs the tags for the version
 
       # uv version from pyproject.toml, Python from .python-version.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -44,10 +54,17 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.platformio
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+          key: pio-${{ runner.os }}-${{ env.COMPILER }}-${{ hashFiles('firmware/platformio.ini') }}
 
       - name: Install tools
         run: uv sync --locked
+
+      - name: Compiler
+        run: |
+          uv run pio pkg install -e release
+          commit=$(git -C ~/.platformio/packages/toolchain-riscv rev-parse HEAD)
+          echo "commit $commit"
+          test "$commit" = "$COMPILER"
 
       - name: Format
         run: uv run clang-format --dry-run --Werror $(git ls-files 'lib/disled_core/*.[ch]' 'src/*.[ch]' 'test/*.[ch]' 'tools/*.c')
@@ -57,31 +74,28 @@ jobs:
         run: gcc -std=c11 -Wall -Werror -I lib/disled_core/include -I src tools/touch_replay/touch_replay.c src/app/app_config.c lib/disled_core/src/touch_detector.c -o /tmp/touch_replay
 
       - name: Unit tests (host)
-        run: uv run pio test -e native
+        run: uv run pio test -e native -e native_app
 
       - name: Build debug and release
         run: uv run pio run -e debug -e release
-
-      # platformio.ini pins the major version of the compiler only, so the log
-      # shows which one built.
-      - name: Toolchain version
-        run: ~/.platformio/packages/toolchain-riscv/bin/riscv32-wch-elf-gcc --version | head -n 1
 
       # Any defect fails the job; without the option, only a failure of
       # cppcheck itself would.
       - name: Static analysis
         run: uv run pio check -e debug -e release --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 
+      - name: Files of a release
+        run: |
+          version=$(cat version.txt)
+          mkdir dist
+          for ext in hex bin elf; do
+            cp ".pio/build/release/firmware.$ext" "dist/disled-fw-$version.$ext"
+            cp ".pio/build/debug/firmware.$ext" "dist/disled-fw-$version-debug.$ext"
+          done
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: firmware-${{ github.sha }}
-          path: |
-            firmware/.pio/build/debug/firmware.bin
-            firmware/.pio/build/debug/firmware.hex
-            firmware/.pio/build/debug/firmware.elf
-            firmware/.pio/build/debug/firmware.map
-            firmware/.pio/build/release/firmware.bin
-            firmware/.pio/build/release/firmware.hex
-            firmware/.pio/build/release/firmware.elf
-            firmware/.pio/build/release/firmware.map
+          name: disled-firmware
+          path: firmware/dist/*
           if-no-files-found: error
+          overwrite: true

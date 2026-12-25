@@ -5,8 +5,7 @@
 # alone (docs/releasing.md). The workflow runs by hand on main and tags the
 # commit it runs on. The release gets the files of hardware/<design>/ except
 # its changelog, and as notes the section of that changelog for the version.
-# Like the other releases it is drafted, then published complete, and never
-# as the latest one, which is the app's release, where the updater looks.
+# It is never the latest one: the updater looks for the app there.
 name: hardware release
 
 on:
@@ -25,74 +24,51 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the tag and the release
     env:
       DESIGN: ${{ inputs.design }}
       VERSION: ${{ inputs.version }}
-      TAG: ${{ inputs.design }}-v${{ inputs.version }}
-      PRERELEASE: ${{ inputs.prerelease }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the tags
-
-      - name: Check the version
-        run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::Run it on main."
-            exit 1
-          fi
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::$VERSION is not X.Y.Z."
-            exit 1
-          fi
-          # gh finds the drafts too, so delete a draft left by a failed run.
-          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null || gh release view "$TAG" > /dev/null 2>&1; then
-            echo "::error::$TAG exists."
-            exit 1
-          fi
+          persist-credentials: false
 
       - name: Notes from the changelog
         run: |
           # From the "## X.Y.Z (date)" heading to the next one.
           awk -v version="$VERSION" '/^## / { if (found) exit; found = ($2 == version) } found' \
-            "hardware/$DESIGN/CHANGELOG.md" > notes.md
+            "hardware/$DESIGN/CHANGELOG.md" | tee notes.md
           if ! [ -s notes.md ]; then
             echo "::error::hardware/$DESIGN/CHANGELOG.md has no $VERSION section."
             exit 1
           fi
-          cat notes.md
 
       - name: Collect the files
         run: |
-          files=$(git ls-tree --name-only HEAD "hardware/$DESIGN/" | grep -v '/CHANGELOG\.md$')
           mkdir dist
-          for path in $files; do
+          rm "hardware/$DESIGN/CHANGELOG.md"
+          for path in "hardware/$DESIGN"/*; do
             name=$(basename "$path")
             ext=${name##*.}
+            same_type=("hardware/$DESIGN"/*."$ext")
             # The only file of its type is named after the version alone.
-            if [ "$(printf '%s\n' $files | grep -c "\.$ext\$")" -eq 1 ]; then
-              out="disled-$DESIGN-$VERSION.$ext"
-            else
-              out="disled-$DESIGN-$VERSION-${name%.*}.$ext"
-            fi
-            cp "$path" "dist/$out"
+            suffix=$([ "${#same_type[@]}" -eq 1 ] || echo "-${name%.*}")
+            cp "$path" "dist/disled-$DESIGN-$VERSION$suffix.$ext"
           done
           ls -l dist
 
-      - name: Draft the release
-        run: |
-          prerelease=()
-          if [ "$PRERELEASE" = true ]; then prerelease=(--prerelease); fi
-          gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" \
-            --title "$DESIGN: v$VERSION" --notes-file notes.md "${prerelease[@]}"
-
       - name: Publish the release
-        # Never as the latest release, which is the app's.
-        run: gh release edit "$TAG" --draft=false --latest=false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          gh release create "$DESIGN-v$VERSION" dist/* --target "$GITHUB_SHA" \
+            --title "$DESIGN: v$VERSION" --notes-file notes.md \
+            --latest=false --prerelease="$PRERELEASE"

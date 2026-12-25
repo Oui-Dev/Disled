@@ -52,7 +52,7 @@ Both USB IDs are pid.codes test PIDs
 | `src/`, `lib/disled_core/` | the layers of [architecture.md](../docs/architecture.md#layers) |
 | `lib/tinyusb/` | TinyUSB (submodule `upstream/`, at a release tag) and its build description |
 | `test/` | Unity tests: those of the core modules ([Testing](../docs/architecture.md#testing)), `test_app_config` for the shipped configuration, `test_app` for the application, and the fixtures they share (`test_support.h`) |
-| `scripts/` | version from git, Intel HEX, protocol vectors to C |
+| `scripts/` | version of the build, Intel HEX, protocol vectors to C |
 | `pyproject.toml`, `uv.lock` | build and check tools (PlatformIO, clang-format) for uv, kept up to date by Dependabot |
 | `tools/touch_replay/` | replays touch recordings through the detector on the build machine |
 
@@ -68,4 +68,5 @@ Both USB IDs are pid.codes test PIDs
 - Interrupt handlers use `BSP_ISR` and keep their work short
   ([concurrency](../docs/architecture.md#concurrency)).
 - Includes are relative to `src/`, so each one names the layer it uses.
-- The firmware version comes from the latest `fw-vX.Y.Z` tag.
+- The firmware version comes from `version.txt`, which release-please
+  writes. Any build but that of its `fw-vX.Y.Z` tag adds the commit to it.
