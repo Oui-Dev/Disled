@@ -18,6 +18,10 @@ auto_bias: number,
  */
 autostart_initialized: boolean, 
 /**
+ * The user closed the page of the first launch.
+ */
+welcomed: boolean, 
+/**
  * Look for a new version of the app and of the lamp firmware at
  * start-up and once a day.
  */
