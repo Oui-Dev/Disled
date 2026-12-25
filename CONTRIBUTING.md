@@ -5,7 +5,7 @@ crates and the hardware design files. This page explains how to propose a
 change and what the checks expect. For a bug or an idea, open an
 [issue](https://github.com/Oui-Dev/Disled/issues) first, unless the fix is
 small. The [user guide](docs/user-guide.md#get-help) lists what a bug report
-needs.
+needs. Report a security flaw in private ([SECURITY.md](SECURITY.md)).
 
 ## Before you start
 
@@ -140,6 +140,7 @@ sensor, USB sleep. [docs/bringup.md](docs/bringup.md) lists the checks.
 Dependabot opens update pull requests every week
 ([`.github/dependabot.yml`](.github/dependabot.yml)). The maintainers hold
 some versions back on purpose, and close their pull requests by hand.
+`app/.npmrc` keeps the npm packages from running install scripts.
 
 The installers ship wchisp, the flasher of the lamp updates, at the version
 of `app/src-tauri/third-party/wchisp/VERSION`. wchisp has no machine
