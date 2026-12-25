@@ -27,9 +27,6 @@ reset_cause_t bsp_reset_cause(void);
  * oscillator, too inaccurate for USB. */
 bool bsp_crystal_ok(void);
 
-/* Clock of the timers on APB1 (TIM2..TIM4), in Hz. */
-uint32_t bsp_apb1_timer_clock_hz(void);
-
 /* Stack use: fills the free stack with a pattern (first thing in main),
  * then reports how many bytes were never touched since (the smallest
  * margin seen). */

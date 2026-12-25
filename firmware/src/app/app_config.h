@@ -19,14 +19,8 @@
 #include "self_test.h"
 #include "touch_detector.h"
 
-/* LED PWM: above 20 kHz no audible capacitor whine. TIM3 runs at 72 MHz
- * (bsp.c), so a period has 3600 ticks; the dithering splits each into
- * sixteenths for the very dim evening levels. */
-#define APP_PWM_FREQUENCY_HZ 20000u
 #define APP_LED_FADE_MS      300u
 #define APP_OUTPUT_PERIOD_MS 10u
-/* Timer ticks per PWM period that the light tables were measured at. */
-#define APP_LED_CAL_PERIOD 3600u
 /* Level 1 % shows 3 % of perceived brightness, and the levels above spread up
  * to 100 % (color_level_shown). Lower, the pulses of a channel fall to the
  * few ticks where the light tables are least sure and differ from board to
@@ -84,6 +78,7 @@ extern const power_config_t app_power_config;
  * duty. */
 extern const led_color_cal_t app_led_color_cal;
 extern const led_light_cal_t app_led_light_cal[LED_CHANNEL_COUNT];
+extern const led_output_config_t app_led_output_config;
 /* The chromaticities of the red, green and blue LEDs: the gamut of the
  * calibration, which GAMUT tells the host. */
 extern const xy16_t app_led_gamut[LED_CHANNEL_COUNT];

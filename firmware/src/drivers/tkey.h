@@ -3,8 +3,8 @@
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
- * TouchKey sampling, ADC1 in touch mode on PB1. Every millisecond the SysTick
- * hook arms the PWM sample point, the measurement runs in the TIM3 interrupt,
+ * TouchKey sampling, ADC1 in touch mode on PB1. The measurement runs every
+ * millisecond in the TIM3 interrupt, at the sample point of led_pwm.h,
  * and a small queue takes the samples to the main loop.
  */
 #ifndef DISLED_TKEY_H
@@ -26,7 +26,6 @@ typedef struct {
 /* Sets up the ADC in touch mode. Requires led_pwm_init() first. */
 void tkey_init(const tkey_config_t *config);
 
-/* Powers the ADC and starts the 1 kHz sampling (installs the SysTick hook). */
 void tkey_start(void);
 
 /* Stops sampling and powers the ADC down, while the USB is suspended. */

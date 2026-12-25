@@ -5,10 +5,6 @@
  */
 #include "app_config.h"
 
-_Static_assert(APP_LED_CAL_PERIOD *PWM_DITHER_SUBTICKS + (uint32_t)(-LED_OFFSET_MIN) <= 0xFFFFu,
-               "100 % duty less the lowest offset fits the 16 bits of mul_div (led_cal_duty)");
-_Static_assert(APP_LED_CAL_PERIOD >= LED_LIGHT_TICKS, "the light tables end within a period");
-
 #define LUX(x)  ((uint32_t)(x) * 1000u)
 #define MLUX(x) ((uint32_t)(x))
 
@@ -198,6 +194,13 @@ const power_config_t app_power_config = {
     .full_scale_ma = { 86, 63, 125 },
     .unconfigured_cap_ma = 70,
     .configured_cap_ma = 125,
+};
+
+const led_output_config_t app_led_output_config = {
+    .power = &app_power_config,
+    .light = app_led_light_cal,
+    .fade_ms = APP_LED_FADE_MS,
+    .alert_depth_permille = APP_ALERT_DEPTH_PERMILLE,
 };
 
 /* Self-test: colors at 50 % and the blue glow at 20 % of perceived

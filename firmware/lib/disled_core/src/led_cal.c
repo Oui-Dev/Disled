@@ -13,6 +13,10 @@
 #define LU_SUBTICK 256u /* LU per sub-tick in the linear part */
 #define TABLE_UNIT 16u  /* LU per unit of a table entry */
 
+_Static_assert(LED_DUTY_FULL + (uint32_t)(-LED_OFFSET_MIN) <= 0xFFFFu,
+               "100 % duty less the lowest offset fits the 16 bits of mul_div");
+_Static_assert(LED_PWM_PERIOD >= LED_LIGHT_TICKS, "the light tables end within a period");
+
 static const rgb16_t black = { 0, 0, 0 };
 
 /* The drive of the chromaticity x, y through the matrix, unscaled. With x,
@@ -87,7 +91,7 @@ rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy)
     return result;
 }
 
-uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full)
+uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light)
 {
     if (light == 0u) {
         return 0;
@@ -95,16 +99,15 @@ uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full)
     if (light > LED_LIGHT_FULL) {
         light = LED_LIGHT_FULL;
     }
-    /* The full light is (full - offset) * 256 LU; full - offset fits the 16
-     * bits mul_div takes (checked by the caller at init). */
-    const uint32_t span = (uint32_t)((int32_t)full - cal->offset);
+    /* The full light is (LED_DUTY_FULL - offset) * 256 LU. */
+    const uint32_t span = (uint32_t)((int32_t)LED_DUTY_FULL - cal->offset);
     const uint32_t lu = mul_div(light, span, 65535u);
     const uint32_t table_top = (uint32_t)cal->light[N] * TABLE_UNIT;
     if (lu >= table_top) {
         /* The linear part: lu / 256 >= 16 N - offset, so the duty is at
          * least 16 N. */
         const int32_t duty = cal->offset + (int32_t)((lu + LU_SUBTICK / 2u) / LU_SUBTICK);
-        return (uint16_t)((duty > (int32_t)full) ? full : duty);
+        return (uint16_t)((duty > (int32_t)LED_DUTY_FULL) ? (int32_t)LED_DUTY_FULL : duty);
     }
     /* The tick where the light passes lu: light[low] <= lu < light[high].
      * Flat stretches, with no light yet, never satisfy it. */

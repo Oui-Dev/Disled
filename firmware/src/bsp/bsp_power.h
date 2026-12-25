@@ -17,8 +17,8 @@
 void bsp_power_slow_clock(void);
 
 /* Back to the crystal and the PLL (144 MHz), or their first start after
- * reset (bsp_init). Returns false if the core does not run from them: the
- * crystal did not start, and the chip stays on the internal oscillator
+ * reset (bsp_init). Returns false if the crystal did not start: the PLL then
+ * runs at the same speed, without USB, from the internal oscillator
  * (8 MHz). Safe to call when already fast. The _from_isr variant expects
  * interrupts to be off, and does not retry a failed start before the next
  * slow clock; bsp_power_full_clock() retries it. */

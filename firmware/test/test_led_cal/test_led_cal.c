@@ -16,7 +16,7 @@
 #include "test_support.h"
 
 #define N    LED_LIGHT_TICKS
-#define FULL (3600u * PWM_DITHER_SUBTICKS)
+#define FULL LED_DUTY_FULL
 
 static char message[120];
 
@@ -213,14 +213,13 @@ static void test_duty_is_the_shortest_that_gives_the_nearest_light(void)
         /* Every light up to the end of the table, every 61st beyond, where the duty
          * follows a line. */
         for (uint32_t light = 0; light <= LED_LIGHT_FULL; light += (d < 16u * N) ? 1u : 61u) {
-            d = led_cal_duty(t, light, FULL);
+            d = led_cal_duty(t, light);
             if (!is_the_best_duty(t, d, lu_of_light(t, light))) {
                 FAIL_AT("%s: light %u gives duty %u", table_names[i], (unsigned)light, d);
             }
         }
-        TEST_ASSERT_EQUAL_UINT16_MESSAGE(FULL, led_cal_duty(t, LED_LIGHT_FULL, FULL),
-                                         table_names[i]);
-        TEST_ASSERT_EQUAL_UINT16_MESSAGE(FULL, led_cal_duty(t, LED_LIGHT_FULL + 1000u, FULL),
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(FULL, led_cal_duty(t, LED_LIGHT_FULL), table_names[i]);
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(FULL, led_cal_duty(t, LED_LIGHT_FULL + 1000u),
                                          table_names[i]);
     }
 }

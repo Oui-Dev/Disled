@@ -46,8 +46,8 @@ Equipment:
       firmware version.
 - [ ] Its Diagnostics window shows a 24-digit serial (the chip UID) and the
       reset cause "reset pin" after RESET, or "software" right after a
-      flash. Under Health: crystal **Running**, light sensor **Present**,
-      0 touch samples lost.
+      flash. Under Health: light sensor **Present**, 0 touch samples lost.
+      The crystal works too: without it, there is no USB.
 
 ## 4. LED
 

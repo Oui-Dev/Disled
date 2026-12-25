@@ -215,7 +215,7 @@ static void enter_suspend(uint32_t now_ms)
 static void leave_suspend(uint32_t now_ms)
 {
     /* The USB wake-up interrupt normally restarted the crystal already; if
-     * it failed, this tries again, since USB has no clock without it. A
+     * it failed, this tries again, since USB needs its precision. A
      * second failure goes unreported: no message could leave without USB. */
     (void)bsp_power_full_clock();
     usb_device_wake_irq(false);
@@ -425,25 +425,14 @@ void app_diagnostics(proto_diagnostics_t *diagnostics)
 
 /* --- Start-up -------------------------------------------------------- */
 
-static led_output_config_t output_config; /* led_output keeps a pointer to it */
-
 void app_init(const fault_record_t *fault)
 {
     app.fault = *fault;
 
     /* LED first, dark: from here on only led_output drives it, apart from
      * the calibration commands of the debug console. */
-    led_pwm_init(APP_PWM_FREQUENCY_HZ);
-    /* The light tables hold only for the period they were measured at: on
-     * the slower clock of a failed crystal, the duty follows the light. */
-    output_config = (led_output_config_t){
-        .power = &app_power_config,
-        .light = (led_pwm_period() == APP_LED_CAL_PERIOD) ? app_led_light_cal : NULL,
-        .fade_ms = APP_LED_FADE_MS,
-        .pwm_period = led_pwm_period(),
-        .alert_depth_permille = APP_ALERT_DEPTH_PERMILLE,
-    };
-    led_output_init(&app.output, &output_config);
+    led_pwm_init();
+    led_output_init(&app.output, &app_led_output_config);
 
     lamp_fsm_init(&app.lamp);
     app.source = CHANGE_SOURCE_BOOT;

@@ -66,8 +66,8 @@ keep their work short:
 
 | Interrupt | Work |
 |---|---|
-| SysTick, 1 kHz | millisecond counter, arms the next TouchKey sample |
-| TIM3 update, 20 kHz | dithers the three LED duties into whole ticks for the next period |
+| SysTick, 1 kHz | millisecond counter |
+| TIM3 update, 20 kHz | dithers the three LED duties into whole ticks for the next period, arms a TouchKey sample every 20 periods |
 | TIM3 channel 4 | one TouchKey measurement (about 5 µs), pushed to a lock-free queue |
 | USB (three vectors, one handler) | TinyUSB event capture; during suspend, first restores the full clock (EXTI line 18, USB wake-up) |
 | HardFault, NMI | saves `mcause`, `mepc`, `mtval` in backup registers, resets |
@@ -100,9 +100,10 @@ nests.
   `DIAGNOSTICS`. `DIAGNOSTICS` also counts boots, watchdog resets and faults
   since power-up, and gives the smallest stack margin (the boot fills the
   stack with a pattern) and error counters.
-- **Crystal failure.** The firmware detects a failed crystal. It then keeps
-  USB off, since the clock would be out of tolerance, and still runs the
-  lamp locally.
+- **Crystal failure.** When the crystal does not start, the PLL takes the
+  internal oscillator, at the same 144 MHz: the lamp works as usual, touch and
+  colors included, but USB stays off, since this clock is out of its
+  tolerance. A crystal that fails as the host wakes up gets a second try.
 - **The host may vanish.** HID does not tell the lamp when a host stops.
   A lamp left in power-only mode falls back to normal touch on its own
   ([behavior.md](behavior.md#touch)).

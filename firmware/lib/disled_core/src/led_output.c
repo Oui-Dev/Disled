@@ -29,21 +29,9 @@ static bool same(const uint32_t a[LED_CHANNEL_COUNT], const uint32_t b[LED_CHANN
     return true;
 }
 
-static uint16_t full_duty(const led_output_config_t *config)
-{
-    return (uint16_t)(config->pwm_period * PWM_DITHER_SUBTICKS);
-}
-
 void led_output_init(led_output_t *out, const led_output_config_t *config)
 {
     *out = (led_output_t){ .config = config };
-}
-
-/* Without light tables: the duty of a light, rounded, at most full. */
-static uint16_t linear_duty(uint32_t light, uint16_t full)
-{
-    /* light <= LED_LIGHT_FULL: mul_div gives at most 256 * full. */
-    return (uint16_t)((mul_div(light, full, 65535u) + 128u) / 256u);
 }
 
 /* The light the inputs ask for, before the fade. */
@@ -100,14 +88,12 @@ static void drive(led_output_t *out, uint32_t light[LED_CHANNEL_COUNT],
                   uint16_t duty[LED_CHANNEL_COUNT])
 {
     const led_output_config_t *cfg = out->config;
-    const uint16_t full = full_duty(cfg);
     const uint32_t cap = (uint32_t)out->cap_ma * 10u;
     for (;;) {
         for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
-            duty[c] = (cfg->light != NULL) ? led_cal_duty(&cfg->light[c], light[c], full)
-                                           : linear_duty(light[c], full);
+            duty[c] = led_cal_duty(&cfg->light[c], light[c]);
         }
-        out->estimate_ma_x10 = power_duty_ma_x10(cfg->power, duty, full);
+        out->estimate_ma_x10 = power_duty_ma_x10(cfg->power, duty);
         if (out->estimate_ma_x10 <= cap) {
             return;
         }

@@ -78,15 +78,9 @@ bool bsp_power_full_clock(void)
     return true;
 }
 
-void led_pwm_init(uint32_t frequency_hz)
+void led_pwm_init(void)
 {
-    (void)frequency_hz;
     hw.led_running = true;
-}
-
-uint16_t led_pwm_period(void)
-{
-    return 3600;
 }
 
 void led_pwm_start(void)

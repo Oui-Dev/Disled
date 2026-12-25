@@ -23,14 +23,8 @@
 
 typedef struct {
     const power_config_t *power;
-    /* One light table per channel, LED_CHANNEL_COUNT of them, or NULL for a
-     * duty proportional to the light: the tables hold only for the timer
-     * period they were measured at. */
-    const led_light_cal_t *light;
+    const led_light_cal_t *light; /* one table per channel */
     uint16_t fade_ms;
-    /* Timer ticks for 100 % duty, so that 16 times it less LED_OFFSET_MIN
-     * fits 16 bits. */
-    uint16_t pwm_period;
     /* Perceived swing of an alert breath (alert.h), per mille. */
     uint16_t alert_depth_permille;
 } led_output_config_t;
