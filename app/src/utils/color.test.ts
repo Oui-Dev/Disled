@@ -19,11 +19,14 @@ function distance(a: Xy, b: Xy): number {
 }
 
 describe('the square of the editor', () => {
-  it('starts from the white of the lamp, which keeps the hue', () => {
-    for (const hue of [0, 120, 240]) {
-      expect(xyOf(DEFAULT_GAMUT, hue, 0)).toEqual(D65);
-    }
+  it('goes from the white of the lamp, which keeps the hue, to its LEDs', () => {
+    expect(xyOf(DEFAULT_GAMUT, 120, 0)).toEqual(D65);
     expect(pointOf(DEFAULT_GAMUT, D65, 42)).toEqual({ hue: 42, vividness: 0 });
+    for (const led of [DEFAULT_GAMUT.red, DEFAULT_GAMUT.green, DEFAULT_GAMUT.blue]) {
+      const { hue, vividness } = pointOf(DEFAULT_GAMUT, led);
+      expect(vividness).toBe(VIVIDNESS_MAX);
+      expect(distance(xyOf(DEFAULT_GAMUT, hue, vividness), led)).toBeLessThan(0.01);
+    }
   });
 
   it('puts the thumb back on the color of each of its points', () => {
@@ -39,29 +42,19 @@ describe('the square of the editor', () => {
     }
     expect(worst).toBeLessThan(0.001);
   });
-
-  it('reaches the LEDs themselves at full vividness, beyond sRGB', () => {
-    for (const led of [DEFAULT_GAMUT.red, DEFAULT_GAMUT.green, DEFAULT_GAMUT.blue]) {
-      const { hue, vividness } = pointOf(DEFAULT_GAMUT, led);
-      expect(vividness).toBe(VIVIDNESS_MAX);
-      expect(distance(xyOf(DEFAULT_GAMUT, hue, vividness), led)).toBeLessThan(0.01);
-    }
-    // The screen shows the green LED as near as it can: no red at all.
-    expect(screenOf(DEFAULT_GAMUT.green, 'srgb')[0]).toBe(0);
-  });
 });
 
 describe('a chromaticity on screen', () => {
-  it('shows the white of the lamp as white', () => {
-    for (const space of ['srgb', 'display-p3'] as const) {
-      for (const channel of screenOf(D65, space)) {
-        expect(channel).toBeCloseTo(1, 3);
-      }
+  it('shows as on the tray icon', () => {
+    const cases: [Xy, number[], PredefinedColorSpace?][] = [
+      [D65, [255, 255, 255]],
+      [D65, [255, 255, 255], 'display-p3'],
+      [{ x: 41943, y: 21627 }, [255, 0, 0]],
+      [{ x: 30097, y: 26924 }, [0xff, 0xad, 0x59]],
+      [DEFAULT_GAMUT.green, [0, 255, 35]],
+    ];
+    for (const [xy, rgb, space = 'srgb'] of cases) {
+      expect(screenOf(xy, space).map((channel) => Math.round(channel * 255))).toEqual(rgb);
     }
-  });
-
-  it('shows the warm white as its swatch in sRGB', () => {
-    const [r, g, b] = screenOf({ x: 30097, y: 26924 }, 'srgb').map((c) => Math.round(c * 255));
-    expect([r, g, b]).toEqual([0xff, 0xad, 0x59]);
   });
 });

@@ -33,6 +33,9 @@ export const TOUCH_SENSITIVITY_MAX = 50;
 /** Most custom colors, as CUSTOM_MAX in src-tauri/src/colors.rs. */
 export const CUSTOM_MAX = 5;
 
+/** The slot of a color being edited, as PREVIEW_SLOT in src-tauri/src/colors.rs. */
+export const PREVIEW_SLOT = 15;
+
 /** The code of SELF_TEST, which the ERROR that rejects it names: Command::SelfTest.code(). */
 export const CMD_SELF_TEST = 0x08;
 

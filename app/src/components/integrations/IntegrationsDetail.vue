@@ -1,174 +1,171 @@
 <!--
   SPDX-License-Identifier: GPL-3.0-or-later
   SPDX-FileCopyrightText: 2026 The Disled contributors
-
-  The details of a plugin: who made it, how it stands, its installation
-  note, what it can do, the colors of its states, its token and its
-  removal. A plugin never approved shows only what it will be able to do
-  and its removal, until its first approval; an unreadable one, why and its
-  removal.
 -->
 <script setup lang="ts">
-import { useIntervalFn } from '@vueuse/core';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PluginView } from '@/bindings/PluginView';
-import { usePluginTexts } from '@/composables/usePluginTexts';
-import { useControlStore } from '@/stores/control';
+import { useConfirm } from '@/composables/useConfirm';
+import { needsLink, usePluginTexts } from '@/composables/usePluginTexts';
 import { usePluginsStore } from '@/stores/plugins';
-import { pluginIcon } from '@/utils/pluginIcons';
+import { cssOf } from '@/utils/color';
 
-const emit = defineEmits<{ toggle: [plugin: PluginView, on: boolean] }>();
+const emit = defineEmits<{ install: [] }>();
 const props = defineProps<{ plugin: PluginView }>();
 
 const { t } = useI18n();
 const plugins = usePluginsStore();
-const control = useControlStore();
-const { status } = usePluginTexts();
+const confirm = useConfirm();
+const { trouble } = usePluginTexts();
 
-/** The time of "3 s ago", every second. */
-const now = ref(Date.now() / 1000);
-useIntervalFn(() => {
-  now.value = Date.now() / 1000;
-}, 1000);
+const kind = computed(() => props.plugin.status.kind);
+/** Approved, with the files that it has now. */
+const settled = computed(
+  () => !['unreadable', 'other_system', 'new', 'modified'].includes(kind.value),
+);
+const troubled = computed(() => trouble(props.plugin, plugins.catalog !== null) !== null);
+const linking = computed(() => needsLink(props.plugin));
+/** The program that the note links to Disled. */
+const program = computed(() => props.plugin.from ?? props.plugin.name);
 
-const driving = computed(() => control.status.mode === props.plugin.id);
-const line = computed(() => status(props.plugin, now.value));
-/** Never approved: the details wait for the first approval. */
-const fresh = computed(() => !props.plugin.approved && !props.plugin.unreadable);
-/** The dot of the status line: red for a program stopped for good, orange
- * while it waits to start again or for its port, green once it was heard,
- * grey otherwise. */
-const dot = computed<'error' | 'warning' | 'success' | 'neutral'>(() => {
-  const plugin = props.plugin;
-  if (!plugin.enabled) {
-    return 'neutral';
-  }
-  if (plugin.program?.kind === 'failed') {
-    return 'error';
-  }
-  if (
-    plugin.port_taken
-    || plugin.program?.kind === 'stopped'
-    || plugin.program?.kind === 'not_found'
-  ) {
-    return 'warning';
-  }
-  return plugin.last_event ? 'success' : 'neutral';
-});
+const colors = computed(() =>
+  props.plugin.states.map((state) => ({
+    id: state.id,
+    label: state.label,
+    slot: 'slot' in state.color ? state.color.slot : null,
+    own: 'xy' in state.default ? cssOf(state.default.xy) : undefined,
+  })),
+);
 
-const regenerating = ref(false);
 const removing = ref(false);
-
-async function regenerate(): Promise<void> {
-  regenerating.value = false;
-  await plugins.regenerateToken(props.plugin.id);
-}
-
 async function remove(): Promise<void> {
-  removing.value = false;
-  await plugins.remove(props.plugin.id);
+  const { id, name } = props.plugin;
+  const confirmed = await confirm({
+    title: t('integrations.removeConfirm.title', { name }),
+    description: t('integrations.removeConfirm.text'),
+    action: t('integrations.remove'),
+    danger: true,
+  });
+  if (!confirmed) {
+    return;
+  }
+  removing.value = true;
+  try {
+    await plugins.remove(id);
+  } finally {
+    removing.value = false;
+  }
 }
 </script>
 
 <template>
-  <section :aria-label="t('integrations.details')" class="flex flex-col gap-6 p-6">
-    <div class="flex items-start gap-3">
-      <UAvatar
-        :icon="plugin.unreadable ? 'i-lucide-triangle-alert' : pluginIcon(plugin.icon)"
-        size="xl"
-        :ui="{
-          root: 'rounded-lg bg-muted',
-          icon: plugin.unreadable ? 'text-error' : 'text-default',
-        }"
-      />
-      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="text-highlighted truncate text-base font-semibold">{{ plugin.name }}</h2>
-          <UBadge
-            v-if="driving"
-            color="primary"
-            variant="subtle"
-            icon="i-lucide-palette"
-            :label="t('integrations.driving')"
-          />
-        </div>
-        <p v-if="plugin.version" class="text-muted text-sm">
-          {{ t('integrations.meta', { version: plugin.version, author: plugin.author ?? '' }) }}
-        </p>
-      </div>
+  <div class="flex min-h-full flex-col gap-4.5">
+    <IntegrationsHeader :plugin="plugin" :reviewed="plugin.reviewed && settled">
       <USwitch
+        v-if="settled"
         :model-value="plugin.enabled"
-        :disabled="!!plugin.unreadable"
-        :label="plugin.enabled ? t('integrations.on') : t('integrations.off')"
-        @update:model-value="(on: boolean) => emit('toggle', plugin, on)"
+        :aria-label="t('integrations.enable', { name: plugin.name })"
+        @update:model-value="(on: boolean) => plugins.setEnabled(plugin.id, on)"
       />
-    </div>
+      <UBadge
+        v-else-if="kind === 'new' || kind === 'modified'"
+        :label="t(`integrations.question.${kind}`)"
+      />
+    </IntegrationsHeader>
 
-    <p v-if="plugin.description" class="text-default text-sm">{{ plugin.description }}</p>
+    <IntegrationsTrouble v-if="troubled" :plugin="plugin" @install="emit('install')" />
+    <UAlert
+      v-else-if="plugin.update"
+      icon="i-lucide-download"
+      :title="t('integrations.update.title', { version: plugin.update })"
+      :description="t('integrations.update.text')"
+      orientation="horizontal"
+      :actions="[
+        {
+          label: t('integrations.update.action'),
+          size: 'md',
+          loading: plugins.installing === plugin.id,
+          disabled: plugins.installing !== null,
+          onClick: () => emit('install'),
+        },
+      ]"
+    />
 
-    <!-- On the baseline, the chip sits level with the lower case letters,
-         below the middle of the line, and beside the first line of a long text. -->
-    <p
-      v-if="line"
-      role="status"
-      class="flex items-baseline gap-2 text-sm"
-      :class="plugin.unreadable ? 'text-error' : 'text-muted'"
+    <section
+      v-if="linking && plugin.note"
+      class="bg-elevated flex flex-col gap-3.5 rounded-lg px-4.5 pt-4 pb-4.5"
     >
-      <!-- An empty chip, silent for screen readers; inset, or it keeps the
-           shift of a chip on a corner. The neutral chip of Nuxt UI is the
-           inverted color: ours is grey. -->
-      <UChip
-        standalone
-        inset
-        :color="dot"
-        :ui="{ base: dot === 'neutral' ? 'bg-accented' : undefined }"
-      />
-      {{ line }}
-    </p>
-
-    <IntegrationsNote v-if="!fresh && plugin.note" :plugin="plugin" />
-
-    <section v-if="!plugin.unreadable" class="flex flex-col gap-3">
-      <h3 class="text-highlighted text-sm font-semibold">{{ t('integrations.can') }}</h3>
-      <IntegrationsPermissions :plugin="plugin" />
+      <h3 class="text-highlighted font-semibold wrap-anywhere">
+        {{ t('integrations.steps.title', { name: program }) }}
+      </h3>
+      <IntegrationsSteps :note="plugin.note" :name="program" :done="false" />
     </section>
+    <IntegrationsState v-else-if="settled && !troubled" :plugin="plugin" />
 
-    <IntegrationsColors v-if="!fresh && plugin.capabilities.color" :plugin="plugin" />
+    <p v-if="plugin.description && !linking" class="wrap-anywhere">{{ plugin.description }}</p>
 
-    <footer class="border-default mt-auto flex items-center gap-4 border-t pt-4">
-      <template v-if="!fresh && !plugin.unreadable && plugin.capabilities.events">
-        <span class="text-muted text-xs">{{ t('integrations.tokenOwn') }}</span>
-        <UButton color="neutral" variant="link" size="sm" class="p-0" @click="regenerating = true">
-          {{ t('integrations.regenerate') }}
-        </UButton>
-      </template>
-      <UButton
-        color="error"
-        variant="link"
-        size="sm"
-        class="ms-auto p-0"
-        icon="i-lucide-trash-2"
-        @click="removing = true"
-      >
-        {{ t('integrations.remove') }}
-      </UButton>
-    </footer>
-
-    <ConfirmModal
-      v-model:open="regenerating"
-      :title="t('integrations.regenerateConfirm.title', { name: plugin.name })"
-      :text="t('integrations.regenerateConfirm.text')"
-      :action="t('integrations.regenerateConfirm.action')"
-      @confirm="regenerate"
+    <IntegrationsQuestion
+      v-if="kind === 'new' || kind === 'modified'"
+      :plugin="plugin"
+      :removing="removing"
+      @remove="remove"
     />
-    <ConfirmModal
-      v-model:open="removing"
-      :title="t('integrations.removeConfirm.title', { name: plugin.name })"
-      :text="t('integrations.removeConfirm.text')"
-      :action="t('integrations.removeConfirm.action')"
-      danger
-      @confirm="remove"
-    />
-  </section>
+    <template v-else>
+      <section v-if="settled && colors.length" class="flex flex-col gap-2">
+        <h3 class="text-highlighted font-semibold">{{ t('integrations.colors') }}</h3>
+        <UCard>
+          <UFormField
+            v-for="state in colors"
+            :key="state.id"
+            orientation="horizontal"
+            :label="state.label"
+          >
+            <ColorSelect
+              :model-value="state.slot"
+              :own="state.own"
+              :aria-label="state.label"
+              :class="colors.some(({ own }) => own) ? 'w-52' : 'w-44'"
+              @update:model-value="(slot) => plugins.setColor(plugin.id, state.id, slot)"
+            />
+          </UFormField>
+        </UCard>
+      </section>
+
+      <section v-if="kind !== 'unreadable'" class="flex flex-col gap-2.5">
+        <h3 class="text-highlighted font-semibold">{{ t('integrations.can') }}</h3>
+        <IntegrationsAbilities :plugin="plugin" :command="plugin.command" />
+      </section>
+
+      <footer class="border-default mt-auto flex justify-end gap-2 border-t pt-3">
+        <UModal
+          v-if="settled && plugin.note && !linking"
+          :title="t('integrations.steps.title', { name: program })"
+          :ui="{ content: 'divide-y', body: 'flex flex-col gap-3.5 text-sm' }"
+        >
+          <UButton
+            :label="t('integrations.steps.review')"
+            icon="i-lucide-book-open"
+            size="sm"
+            color="neutral"
+            variant="ghost"
+            class="me-auto"
+          />
+          <template #body>
+            <ErrorAlert />
+            <IntegrationsSteps :note="plugin.note" :name="program" :done="plugin.linked" />
+          </template>
+        </UModal>
+        <UButton
+          :label="t('integrations.remove')"
+          :loading="removing"
+          icon="i-lucide-trash-2"
+          size="sm"
+          color="error"
+          variant="ghost"
+          @click="remove"
+        />
+      </footer>
+    </template>
+  </div>
 </template>

@@ -33,23 +33,13 @@ const numberFormats = {
   degrees: { style: 'unit', unit: 'degree', unitDisplay: 'long' },
   milliseconds: { style: 'unit', unit: 'millisecond' },
   seconds: { style: 'unit', unit: 'second' },
-  minutes: { style: 'unit', unit: 'minute', minimumFractionDigits: 1, maximumFractionDigits: 1 },
 } as const;
 
 const datetimeFormats = {
-  short: { dateStyle: 'short', timeStyle: 'short' },
   /** The local time of a day, as "10:42". */
   time: { timeStyle: 'short' },
+  dayTime: { weekday: 'short', hour: 'numeric', minute: 'numeric' },
 } as const;
-
-/** French counts 0 as singular, as in "0 ligne"; messages are "one | other". */
-function frenchPlural(choice: number, choicesLength: number): number {
-  const singular = Math.abs(choice) < 2;
-  if (choicesLength === 3) {
-    return choice === 0 ? 0 : singular ? 1 : 2;
-  }
-  return singular ? 0 : 1;
-}
 
 export const i18n = createI18n<[MessageSchema], Locale, false>({
   legacy: false,
@@ -58,7 +48,8 @@ export const i18n = createI18n<[MessageSchema], Locale, false>({
   messages: { en, fr },
   numberFormats: { en: numberFormats, fr: numberFormats },
   datetimeFormats: { en: datetimeFormats, fr: datetimeFormats },
-  pluralRules: { fr: frenchPlural },
+  /** French counts 0 as singular, as in "0 ligne"; messages are "one | other". */
+  pluralRules: { fr: (choice) => (Math.abs(choice) < 2 ? 0 : 1) },
 });
 
 /** The words of the Nuxt UI components, such as the close buttons and the empty lists. */

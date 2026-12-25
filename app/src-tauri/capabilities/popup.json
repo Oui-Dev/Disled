@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "popup",
-  "description": "Popup: the app version on its settings page",
+  "description": "Popup: the events of the backend",
   "windows": [
     "popup"
   ],
   "permissions": [
-    "core:app:allow-version"
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

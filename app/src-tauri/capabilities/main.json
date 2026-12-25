@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Main window: the events of the backend, the version of the app, the save dialog for recordings and the one that picks a plugin to import",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:app:allow-version",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}
