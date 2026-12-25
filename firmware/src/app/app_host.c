@@ -9,7 +9,6 @@
 
 #include "app_config.h"
 #include "app_context.h"
-#include "bsp/board.h"
 #include "bsp/bsp.h"
 #include "bsp/bsp_uid.h"
 #include "host_notify.h"
@@ -342,6 +341,7 @@ void app_host_init(void)
 {
     const host_notify_state_t now = observe();
     host_notify_init(&s_notify, &now, APP_AUTO_LEVEL_NOTIFY_MS);
+    s_reset_pending = false;
 }
 
 void app_host_task(uint32_t now_ms)

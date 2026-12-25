@@ -9,8 +9,6 @@
  */
 #include "app.h"
 
-#include <stddef.h>
-
 #include "app_config.h"
 #include "app_console.h"
 #include "app_context.h"
@@ -446,15 +444,20 @@ void app_init(const fault_record_t *fault)
 #if DISLED_DEBUG
     app_console_init();
 #endif
+    scheduler_start(tasks, TASK_COUNT, bsp_time_ms());
 
     bsp_watchdog_start(APP_WATCHDOG_MS);
 }
 
+void app_poll(uint32_t now_ms)
+{
+    scheduler_run(tasks, TASK_COUNT, now_ms);
+}
+
 void app_run(void)
 {
-    scheduler_start(tasks, TASK_COUNT, bsp_time_ms());
     for (;;) {
-        scheduler_run(tasks, TASK_COUNT, bsp_time_ms());
+        app_poll(bsp_time_ms());
         /* Every task ran in this pass: the loop is alive. */
         bsp_watchdog_feed();
         /* No WFI: in this loop the core never wakes up from it. */

@@ -13,6 +13,8 @@
 
 #include "disled_types.h"
 
+#define BOARD_REVISION 4u /* pcb 1.0.0, as INFO gives it */
+
 /* Call at the start of main(), after bsp_stack_paint(). The LED pins keep
  * their reset state (inputs, the gate pull-downs hold the LED off) until the
  * LED driver takes them. */
