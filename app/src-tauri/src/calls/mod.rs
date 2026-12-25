@@ -4,15 +4,14 @@
 //! The calls, told by the microphone in use: on Windows by the capture
 //! sessions of WASAPI, on macOS by the process objects of CoreAudio, on
 //! Linux by the capture streams of the sound server. Disled only reads what
-//! the system shows: it never opens a stream, so it hears nothing, and no
-//! app name leaves this module.
+//! the system shows: it never opens a stream, so it hears nothing. Only the
+//! log gets the process that records, to find what the lamp took for a call.
 //!
 //! The monitor runs only while the control wants it: the "Microphone in
-//! use" switch on, in manual mode, with a version 3 lamp. It reads on a
-//! thread of its own, `disled-mic`, and a debounce turns the readings into
-//! calls: 2 s of capture to begin one, 5 s without to end it.
-
-mod rules;
+//! use" switch on, in manual mode, with a version 3 lamp. It reads every
+//! second on a thread of its own, `disled-mic`, and a debounce turns the
+//! readings into calls: 2 s of capture to begin one, 5 s without to end it.
+//! A microphone that cannot be read is not in use.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -22,193 +21,96 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "linux")]
-use self::linux as platform;
+use self::linux::Microphone;
 #[cfg(target_os = "macos")]
-use self::macos as platform;
+use self::macos::Microphone;
 #[cfg(windows)]
-use self::windows as platform;
+use self::windows::Microphone;
 
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, Mutex};
 use tauri::AppHandle;
 
 use crate::control::{self, Input};
 
+const POLL: Duration = Duration::from_secs(1);
 /// Capture without a break that begins a call.
 const ON_DELAY: Duration = Duration::from_secs(2);
 /// No capture without a break that ends it.
 const OFF_DELAY: Duration = Duration::from_secs(5);
-/// Readings that keep failing end a call after this long, so that the lamp
-/// never stays in a call for good.
-const UNKNOWN_LIMIT: Duration = Duration::from_secs(30);
 
-/// What the system shows of the microphone at one moment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reading {
-    /// No app captures.
-    Free,
-    /// At least one app captures.
-    Busy,
-    /// The system could not be read: neither a capture nor its end.
-    Unknown,
+pub fn available() -> bool {
+    // The first macOS whose system object lists its processes.
+    #[cfg(target_os = "macos")]
+    return objc2::available!(macos = 14.2);
+    #[cfg(not(target_os = "macos"))]
+    true
 }
 
-/// Turns the readings into calls. It takes the latest reading at least
-/// every second, new or heard again, since Linux reads only on a change.
 #[derive(Debug, Default)]
-pub struct Debounce {
+struct Debounce {
     in_call: bool,
-    /// Since when the readings say Busy, without a break.
-    busy: Option<Instant>,
-    /// Since when they say Free, without a break.
-    free: Option<Instant>,
-    /// Since when none says Busy.
-    quiet: Option<Instant>,
+    /// Since when the readings say otherwise, without a break.
+    since: Option<Instant>,
 }
 
 impl Debounce {
     /// Takes a reading: true when a call begins, false when it ends.
-    pub fn step(&mut self, now: Instant, reading: Reading) -> Option<bool> {
-        match reading {
-            Reading::Busy => {
-                self.busy.get_or_insert(now);
-                self.free = None;
-                self.quiet = None;
-            }
-            Reading::Free => {
-                self.busy = None;
-                self.free.get_or_insert(now);
-                self.quiet.get_or_insert(now);
-            }
-            Reading::Unknown => {
-                self.busy = None;
-                self.free = None;
-                self.quiet.get_or_insert(now);
-            }
+    fn step(&mut self, now: Instant, in_use: bool) -> Option<bool> {
+        if in_use == self.in_call {
+            self.since = None;
+            return None;
         }
-        let held = |since: Option<Instant>, delay: Duration| {
-            since.is_some_and(|since| now.saturating_duration_since(since) >= delay)
-        };
-        let change = if self.in_call {
-            held(self.free, OFF_DELAY) || held(self.quiet, UNKNOWN_LIMIT)
-        } else {
-            held(self.busy, ON_DELAY)
-        };
-        change.then(|| {
-            self.in_call = !self.in_call;
-            self.in_call
-        })
-    }
-}
-
-/// Asks the thread of the microphone to stop, and wakes it at once.
-#[derive(Default)]
-pub struct Stop {
-    asked: Mutex<bool>,
-    woken: Condvar,
-    /// The main loop of libpulse waits on its own: this wakes it.
-    #[cfg(target_os = "linux")]
-    waker: Mutex<Option<Box<dyn Fn() + Send>>>,
-}
-
-impl Stop {
-    /// Waits at most `timeout`: true when asked to stop.
-    pub fn wait(&self, timeout: Duration) -> bool {
-        let mut asked = self.asked.lock();
-        self.woken
-            .wait_while_for(&mut asked, |asked| !*asked, timeout);
-        *asked
-    }
-
-    #[cfg(any(test, target_os = "linux"))]
-    pub fn asked(&self) -> bool {
-        *self.asked.lock()
-    }
-
-    fn ask(&self) {
-        *self.asked.lock() = true;
-        self.woken.notify_all();
-        #[cfg(target_os = "linux")]
-        if let Some(wake) = self.waker.lock().as_ref() {
-            wake();
+        let delay = if in_use { ON_DELAY } else { OFF_DELAY };
+        if now - *self.since.get_or_insert(now) < delay {
+            return None;
         }
-    }
-
-    /// Sets what wakes the thread, or none before what it wakes goes.
-    #[cfg(target_os = "linux")]
-    pub fn wake_with(&self, waker: Option<Box<dyn Fn() + Send>>) {
-        *self.waker.lock() = waker;
+        self.since = None;
+        self.in_call = in_use;
+        Some(in_use)
     }
 }
 
-/// The thread that follows the microphone, for one run of the control.
-pub struct Monitor {
-    stop: Arc<Stop>,
-    thread: JoinHandle<()>,
-}
-
-impl Monitor {
-    /// Follows the microphone and tells the control of each call, under
-    /// the number of this run, so that a call heard by a run stopped since
-    /// changes nothing.
-    pub fn start(app: AppHandle, run: u64) -> Option<Self> {
-        let stop = Arc::new(Stop::default());
-        let asked = Arc::clone(&stop);
-        let thread = thread::Builder::new()
-            .name("disled-mic".into())
-            .spawn(move || {
-                let mut debounce = Debounce::default();
-                platform::run(&asked, |reading| {
-                    if let Some(in_call) = debounce.step(Instant::now(), reading) {
-                        let _ = control::input(&app, Input::Call { run, in_call });
-                    }
-                });
-            })
-            .ok()?;
-        Some(Self { stop, thread })
-    }
-
-    /// Asks the thread to stop, without waiting.
-    pub fn ask(&self) {
-        self.stop.ask();
-    }
-
-    /// Asks the thread to stop and waits for it, which takes no longer
-    /// than the reading under way.
-    pub fn join(self) {
-        self.stop.ask();
-        let _ = self.thread.join();
-    }
-}
-
-/// Tells the control whether this system can tell a call, from a thread of
-/// its own: the first question to CoreAudio may take a moment.
-pub fn announce(app: &AppHandle) {
-    let app = app.clone();
+/// Follows the microphone until the sender it returns is dropped.
+pub fn follow(app: AppHandle, run: u64) -> Sender<()> {
+    let (running, stopped) = mpsc::channel();
     let _ = thread::Builder::new()
-        .name("disled-mic-check".into())
+        .name("disled-mic".into())
         .spawn(move || {
-            let _ = control::input(&app, Input::CallsAvailable(platform::available()));
+            let mut microphone = Microphone::new();
+            let mut debounce = Debounce::default();
+            loop {
+                let process = microphone.in_use();
+                if let Some(in_call) = debounce.step(Instant::now(), process.is_some()) {
+                    if let Some(process) = process {
+                        log::info!("a call begins: process {process} records");
+                    }
+                    let _ = control::input(&app, Input::Call { run, in_call });
+                }
+                if stopped.recv_timeout(POLL) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
         });
+    running
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Reading::{Busy, Free, Unknown};
 
-    /// Readings, one each second from `start`, and what the debounce said
-    /// at each: true for a call that begins, false for one that ends.
-    fn play(debounce: &mut Debounce, start: Instant, readings: &[Reading]) -> Vec<(u64, bool)> {
+    /// Readings one second apart, `#` in use, and when a call begins or ends.
+    fn play(readings: &str) -> Vec<(u64, bool)> {
+        let mut debounce = Debounce::default();
+        let start = Instant::now();
         readings
-            .iter()
+            .chars()
             .zip(0u64..)
             .filter_map(|(reading, second)| {
                 debounce
-                    .step(start + Duration::from_secs(second), *reading)
+                    .step(start + Duration::from_secs(second), reading == '#')
                     .map(|change| (second, change))
             })
             .collect()
@@ -216,93 +118,21 @@ mod tests {
 
     #[test]
     fn a_call_begins_after_2_s_of_capture_and_ends_after_5_s_without() {
-        let mut debounce = Debounce::default();
-        let mut readings = vec![Free, Busy, Busy, Busy, Busy];
-        readings.extend([Free; 6]);
-        assert_eq!(
-            play(&mut debounce, Instant::now(), &readings),
-            [(3, true), (10, false)]
-        );
-    }
-
-    #[test]
-    fn a_single_busy_reading_heard_again_begins_a_call() {
-        // Linux reads only on a change: the monitor gives the debounce the
-        // last reading every second.
-        let mut debounce = Debounce::default();
-        let start = Instant::now();
-        assert_eq!(debounce.step(start, Busy), None);
-        assert_eq!(debounce.step(start + Duration::from_secs(1), Busy), None);
-        assert_eq!(
-            debounce.step(start + Duration::from_secs(2), Busy),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn short_captures_and_short_breaks_change_nothing() {
-        let mut debounce = Debounce::default();
-        let flicker = [Busy, Free, Busy, Free, Busy, Unknown, Busy, Free];
-        assert_eq!(play(&mut debounce, Instant::now(), &flicker), []);
-
-        let mut debounce = Debounce::default();
-        let mut readings = vec![Busy; 3];
-        // A call with breaks of 4 s, then a capture again.
-        for _ in 0..3 {
-            readings.extend([Free; 4]);
-            readings.push(Busy);
+        for (readings, calls) in [
+            (".####......", vec![(3, true), (10, false)]),
+            ("#.#.##..##.", vec![]),
+            ("###....#....#....#", vec![(2, true)]),
+        ] {
+            assert_eq!(play(readings), calls, "{readings}");
         }
-        assert_eq!(play(&mut debounce, Instant::now(), &readings), [(2, true)]);
     }
 
+    /// The only run of the CoreAudio calls before a release: any answer will do.
+    #[cfg(target_os = "macos")]
     #[test]
-    fn an_unknown_reading_keeps_the_call_30_s_at_most() {
-        let mut debounce = Debounce::default();
-        let mut readings = vec![Busy; 3];
-        readings.extend([Unknown; 40]);
-        // The call began at 2 s, and its last capture was seen at 2 s.
-        assert_eq!(
-            play(&mut debounce, Instant::now(), &readings),
-            [(2, true), (33, false)]
-        );
-
-        // Unknown readings mixed with Free ones end it at 30 s too.
-        let mut debounce = Debounce::default();
-        let mut readings = vec![Busy; 3];
-        for _ in 0..10 {
-            readings.extend([Free, Free, Free, Unknown]);
+    fn the_microphone_reads() {
+        if available() {
+            Microphone::new().in_use();
         }
-        assert_eq!(
-            play(&mut debounce, Instant::now(), &readings),
-            [(2, true), (33, false)]
-        );
-    }
-
-    #[test]
-    fn an_unknown_reading_never_begins_a_call() {
-        let mut debounce = Debounce::default();
-        assert_eq!(play(&mut debounce, Instant::now(), &[Unknown; 40]), []);
-        // Nor does it carry a capture across: the 2 s start again after it.
-        let mut debounce = Debounce::default();
-        let readings = [Busy, Unknown, Busy, Busy, Busy];
-        assert_eq!(play(&mut debounce, Instant::now(), &readings), [(4, true)]);
-    }
-
-    #[test]
-    fn a_stop_wakes_the_waiting_thread() {
-        let stop = Arc::new(Stop::default());
-        assert!(!stop.wait(Duration::from_millis(1)));
-        let asked = Arc::clone(&stop);
-        let waiting = thread::spawn(move || {
-            let started = Instant::now();
-            assert!(asked.wait(Duration::from_secs(30)));
-            started.elapsed()
-        });
-        thread::sleep(Duration::from_millis(50));
-        stop.ask();
-        let waited = waiting.join().expect("the thread ends");
-        assert!(waited < Duration::from_secs(5), "{waited:?}");
-        assert!(stop.asked());
-        assert!(stop.wait(Duration::from_secs(30)));
     }
 }

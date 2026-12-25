@@ -7,156 +7,88 @@
 //! has nothing to ask the user, and the bundle declares no use of the
 //! microphone (`NSMicrophoneUsageDescription`), which the CI checks.
 
-use std::collections::HashMap;
-use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::time::Duration;
 
+use objc2::rc::Retained;
 use objc2_core_audio::{
-    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectHasProperty,
-    AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertySelector,
-    kAudioHardwareBadDeviceError, kAudioHardwareBadObjectError, kAudioHardwareBadPropertySizeError,
+    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
+    AudioObjectPropertyAddress, AudioObjectPropertySelector,
     kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyIsRunningInput,
-    kAudioProcessPropertyPID,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
+    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyPID,
 };
+use objc2_foundation::NSString;
 
-use super::rules::{self, Process, Status};
-use super::{Reading, Stop};
+pub struct Microphone;
 
-const POLL: Duration = Duration::from_secs(1);
-const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
+impl Microphone {
+    pub fn new() -> Self {
+        Self
+    }
 
-// The rules know the codes of an object that left.
-const _: () = assert!(
-    kAudioHardwareBadObjectError == rules::BAD_OBJECT
-        && kAudioHardwareBadDeviceError == rules::BAD_DEVICE
-);
-
-/// macOS 14.2 or later, whose system object lists its processes.
-pub fn available() -> bool {
-    objc2::available!(macos = 14.2) && has_property(SYSTEM, kAudioHardwarePropertyProcessObjectList)
-}
-
-/// Reads the process objects every second until asked to stop.
-pub fn run(stop: &Stop, mut heard: impl FnMut(Reading)) {
-    // The PID of an object never changes: read once.
-    let mut pids = HashMap::new();
-    loop {
-        heard(read(&mut pids));
-        if stop.wait(POLL) {
-            break;
-        }
+    /// The first process that runs an input: its number, 0 when CoreAudio
+    /// does not tell it, and the bundle identifier of its app.
+    pub fn in_use(&mut self) -> Option<String> {
+        let system = kAudioObjectSystemObject as AudioObjectID;
+        let process = read::<AudioObjectID>(system, kAudioHardwarePropertyProcessObjectList)
+            .into_iter()
+            .find(|&process| {
+                read::<u32>(process, kAudioProcessPropertyIsRunningInput)
+                    .first()
+                    .is_some_and(|&running| running != 0)
+            })?;
+        let pid = read::<i32>(process, kAudioProcessPropertyPID)
+            .first()
+            .copied()
+            .unwrap_or(0);
+        Some(match bundle(process) {
+            Some(bundle) => format!("{pid} ({bundle})"),
+            None => pid.to_string(),
+        })
     }
 }
 
-fn read(pids: &mut HashMap<AudioObjectID, i32>) -> Reading {
-    let Ok(objects) = ids(SYSTEM, kAudioHardwarePropertyProcessObjectList) else {
-        return Reading::Unknown;
-    };
-    pids.retain(|object, _| objects.contains(object));
-    let processes: Vec<Process> = objects
-        .iter()
-        .map(|&object| Process {
-            pid: match pids.get(&object) {
-                Some(&pid) => Ok(pid),
-                None => get::<i32>(object, kAudioProcessPropertyPID).inspect(|&pid| {
-                    pids.insert(object, pid);
-                }),
-            },
-            input: get::<u32>(object, kAudioProcessPropertyIsRunningInput).map(|input| input != 0),
-        })
-        .collect();
-    let own = i32::try_from(std::process::id()).unwrap_or(i32::MAX);
-    rules::processes(&processes, own)
+fn bundle(process: AudioObjectID) -> Option<Retained<NSString>> {
+    let bundle =
+        *read::<Option<NonNull<NSString>>>(process, kAudioProcessPropertyBundleID).first()?;
+    // SAFETY: a CFString, which is an NSString too, and which CoreAudio
+    // leaves to the caller to release.
+    unsafe { Retained::from_raw(bundle?.as_ptr()) }.filter(|bundle| !bundle.is_empty())
 }
 
-fn address(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress {
+/// `T` is the type that CoreAudio documents for the property.
+fn read<T: Copy + Default>(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Vec<T> {
+    let address = AudioObjectPropertyAddress {
         mSelector: selector,
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain,
+    };
+    let address = NonNull::from(&address);
+    let mut size = 0;
+    // SAFETY: a valid address, and a size to write.
+    let status = unsafe {
+        AudioObjectGetPropertyDataSize(object, address, 0, ptr::null(), NonNull::from(&mut size))
+    };
+    if status != 0 {
+        return Vec::new();
     }
-}
-
-fn has_property(object: AudioObjectID, selector: AudioObjectPropertySelector) -> bool {
-    let address = address(selector);
-    // SAFETY: a valid address, read by the call only.
-    unsafe { AudioObjectHasProperty(object, NonNull::from(&address)) }
-}
-
-/// A property of a fixed size: a u32 or a pid_t.
-fn get<T: Copy + Default>(
-    object: AudioObjectID,
-    selector: AudioObjectPropertySelector,
-) -> Result<T, Status> {
-    let address = address(selector);
-    let mut value = T::default();
-    let mut size = u32::try_from(size_of::<T>()).unwrap_or(0);
-    // SAFETY: `value` holds `size` bytes, and CoreAudio writes no more.
+    let mut values = vec![T::default(); size as usize / size_of::<T>()];
+    size = size_of_val(values.as_slice()) as u32;
+    // SAFETY: `values` holds `size` bytes, and CoreAudio writes no more.
     let status = unsafe {
         AudioObjectGetPropertyData(
             object,
-            NonNull::from(&address),
+            address,
             0,
             ptr::null(),
             NonNull::from(&mut size),
-            NonNull::from(&mut value).cast(),
+            NonNull::from(values.as_mut_slice()).cast(),
         )
     };
-    if status == 0 { Ok(value) } else { Err(status) }
-}
-
-/// A list of objects. It may change between the question of its size and
-/// that of its data: room for 16 more, and the size given back decides the
-/// length.
-fn ids(
-    object: AudioObjectID,
-    selector: AudioObjectPropertySelector,
-) -> Result<Vec<AudioObjectID>, Status> {
-    let address = address(selector);
-    let item = size_of::<AudioObjectID>();
-    for _ in 0..3 {
-        let mut size = 0u32;
-        // SAFETY: a valid address, and a size to write.
-        let status = unsafe {
-            AudioObjectGetPropertyDataSize(
-                object,
-                NonNull::from(&address),
-                0,
-                ptr::null(),
-                NonNull::from(&mut size),
-            )
-        };
-        if status != 0 {
-            return Err(status);
-        }
-        let count = usize::try_from(size).unwrap_or(0) / item;
-        if count == 0 {
-            return Ok(Vec::new());
-        }
-        let mut list: Vec<AudioObjectID> = vec![0; count + 16];
-        let mut used = u32::try_from(list.len() * item).unwrap_or(u32::MAX);
-        // SAFETY: `list` holds `used` bytes, and CoreAudio writes no more.
-        let status = unsafe {
-            AudioObjectGetPropertyData(
-                object,
-                NonNull::from(&address),
-                0,
-                ptr::null(),
-                NonNull::from(&mut used),
-                NonNull::new(list.as_mut_ptr().cast::<c_void>()).unwrap_or(NonNull::dangling()),
-            )
-        };
-        if status == kAudioHardwareBadPropertySizeError {
-            // It grew past the room: ask its size again.
-            continue;
-        }
-        if status != 0 {
-            return Err(status);
-        }
-        list.truncate(usize::try_from(used).unwrap_or(0) / item);
-        return Ok(list);
+    if status != 0 {
+        return Vec::new();
     }
-    Err(kAudioHardwareBadPropertySizeError)
+    // The list may have shrunk since its size was read.
+    values.truncate(size as usize / size_of::<T>());
+    values
 }

@@ -24,6 +24,7 @@ tauri-plugin-store = "^2.5.1"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 hidapi.workspace = true
+log = "^0.4.35"
 # Locks that never poison: a release build aborts on a panic, so the
 # fallbacks of a poisoned std lock would never run.
 parking_lot = "^0.12.5"
@@ -73,10 +74,9 @@ objc2-app-kit = "^0.3.2"
 objc2-foundation = "^0.3.2"
 objc2-core-audio = { version = "^0.3.2", default-features = false, features = ["std", "AudioHardware"] }
 
-# The calls come from the sound server through libpulse, loaded at run time,
-# so that the app starts without it.
+# The calls come from the sound server, over its socket, without a system library.
 [target.'cfg(target_os = "linux")'.dependencies]
-dlopen2 = "^0.9.0"
+pulseaudio = "^0.3.2"
 
 # The tests write the TypeScript types of the front end with ts-rs, set up
 # in .cargo/config.toml. Release builds never compile ts-rs.

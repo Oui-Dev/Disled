@@ -98,8 +98,7 @@ once:
   password.
 - **Linux.** The package also installs a rule that lets the app use the
   lamp without root privileges. It applies at once, without unplugging the
-  lamp. The calls need `libpulse0`, which most desktops have and the
-  package recommends.
+  lamp.
 
 From then on the app starts with your session, unless you turn that setting
 off. It lives in the notification area on Windows, the menu bar on macOS
@@ -311,8 +310,8 @@ off stays off.
 - An app that listens all the time, for a wake word for instance, keeps
   the lamp in a call. Turn **Microphone in use** off, or that feature of
   the app.
-- macOS needs version 14.2 or later, and Linux `libpulse0`. Without them,
-  the **Calls** group does not show.
+- macOS needs version 14.2 or later. Before it, the **Calls** group does
+  not show.
 
 ## Updates
 
@@ -434,7 +433,7 @@ sees, and helps to report a problem.
 | A short touch does nothing | The lamp follows an integration: hold for 2 s to turn it off or on, or choose **Manual** with the mode button. |
 | Light or quick taps do not count | Move **Touch sensitivity** toward **More sensitive** a step at a time ([Settings](#settings)), for instance on a laptop on battery, where the touch can read weaker. Between quick taps, lift your finger a few centimeters, or tap firmly: a tap counts by how far it rises above the hand. |
 | The lamp stays in a call | An app keeps the microphone open, such as a browser tab or an assistant that waits for its wake word. Close it, or turn **Microphone in use** off. |
-| The **Calls** group is missing | macOS needs version 14.2 or later, and Linux the `libpulse0` package. |
+| The **Calls** group is missing | macOS needs version 14.2 or later. |
 | An integration receives nothing | Check that its plugin is enabled and that its note was followed. A program that goes through a proxy must leave `127.0.0.1` out of it ([plugins](plugins/events.md#behind-a-proxy)). |
 | Too bright or too dim in automatic mode | Move the slider toward **Brighter** or **Darker**, or turn **Auto** off for a fixed level. |
 | The lamp turns off when the computer sleeps | This is expected. It comes back when the computer wakes up. |

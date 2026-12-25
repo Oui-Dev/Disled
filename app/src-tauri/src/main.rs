@@ -611,8 +611,7 @@ fn main() {
             let handle = app.handle().clone();
             let settings = init_settings(&handle);
             // Before the USB worker, which tells it of the lamp.
-            app.manage(ControlState::new(settings.calls));
-            calls::announce(&handle);
+            app.manage(ControlState::new(settings.calls, calls::available()));
             handle.set_theme(settings.color_mode.theme());
             let locale = Locale::of(settings.language);
             handle.state::<LocaleState>().replace(locale);

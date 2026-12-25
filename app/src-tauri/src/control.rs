@@ -12,6 +12,7 @@
 //! it carry out what it decides, the microphone monitor included.
 
 use std::collections::HashMap;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use disled_protocol::{
@@ -22,7 +23,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::calls::Monitor;
+use crate::calls;
 use crate::colors::{DEFAULT_CYCLE, LampColor};
 use crate::device::DeviceHandle;
 use crate::settings::CallSettings;
@@ -129,8 +130,6 @@ pub enum Input {
         state: Option<IntegrationState>,
     },
     CallSettings(CallSettings),
-    /// This system can, or cannot, tell a call from the microphone.
-    CallsAvailable(bool),
     /// A run of the microphone monitor hears a call begin, or end.
     Call {
         run: u64,
@@ -230,6 +229,7 @@ struct Control {
     /// Its last STATE.
     state: Option<State>,
     calls: CallSettings,
+    /// This system can tell a call from the microphone.
     calls_available: bool,
     /// The run of the microphone monitor, while it runs.
     monitor: Option<u64>,
@@ -247,9 +247,10 @@ struct Control {
 }
 
 impl Control {
-    fn new(calls: CallSettings) -> Self {
+    fn new(calls: CallSettings, calls_available: bool) -> Self {
         Self {
             calls,
+            calls_available,
             ..Self::default()
         }
     }
@@ -447,12 +448,6 @@ impl Control {
                     self.start_call(&mut effects);
                 }
             }
-            Input::CallsAvailable(available) => {
-                self.calls_available = available;
-                if !available {
-                    self.end_call(&mut effects);
-                }
-            }
             // A run stopped since may still have spoken.
             Input::Call { run, in_call } if self.monitor == Some(run) => {
                 self.in_call = in_call;
@@ -624,12 +619,13 @@ impl Control {
 pub struct ControlState {
     core: Mutex<Control>,
     shown: Mutex<ControlStatus>,
-    monitor: Mutex<Option<Monitor>>,
+    /// What keeps the monitor running: it stops once this is dropped.
+    monitor: Mutex<Option<Sender<()>>>,
 }
 
 impl ControlState {
-    pub fn new(calls: CallSettings) -> Self {
-        let core = Control::new(calls);
+    pub fn new(calls: CallSettings, calls_available: bool) -> Self {
+        let core = Control::new(calls, calls_available);
         let shown = core.status();
         Self {
             core: Mutex::new(core),
@@ -659,24 +655,18 @@ impl ControlState {
 /// status. Fails when the lamp refuses to take a choice of the user.
 pub fn input(app: &AppHandle, input: Input) -> Result<(), String> {
     let control = app.state::<ControlState>();
-    let (effects, status, stopped) = {
+    let (effects, status) = {
         let mut core = control.core.lock();
         let effects = core.step(Instant::now(), input);
-        // In the order of the core, under its lock: a monitor asked to stop
-        // here never outlives the start of the next one.
-        let stopped = effects
-            .iter()
-            .find_map(|effect| match effect {
-                Effect::Monitor(run) => Some(*run),
-                _ => None,
-            })
-            .and_then(|run| switch_monitor(app, &control, run));
-        (effects, core.status(), stopped)
+        // Under the lock of the core, so that the monitors start and stop in
+        // its order.
+        for effect in &effects {
+            if let Effect::Monitor(run) = effect {
+                *control.monitor.lock() = run.map(|run| calls::follow(app.clone(), run));
+            }
+        }
+        (effects, core.status())
     };
-    // Out of the lock, which its last call may be waiting for.
-    if let Some(monitor) = stopped {
-        monitor.join();
-    }
     let result = carry_out(app, effects);
     let changed = {
         let mut shown = control.shown.lock();
@@ -692,18 +682,6 @@ pub fn input(app: &AppHandle, input: Input) -> Result<(), String> {
         crate::plugins::lamp_changed(app);
     }
     result
-}
-
-/// Asks the monitor that runs to stop, and starts the run `run` if any.
-/// Returns the monitor stopped, to wait for.
-fn switch_monitor(app: &AppHandle, control: &ControlState, run: Option<u64>) -> Option<Monitor> {
-    let mut current = control.monitor.lock();
-    let stopped = current.take();
-    if let Some(monitor) = &stopped {
-        monitor.ask();
-    }
-    *current = run.and_then(|run| Monitor::start(app.clone(), run));
-    stopped
 }
 
 /// Sends the commands, the first refusal of a choice of the user kept.
@@ -781,15 +759,17 @@ mod tests {
         }
     }
 
+    /// The microphone followed.
+    const FOLLOWED: CallSettings = CallSettings {
+        mic: true,
+        color: SLOT_RED,
+    };
+
     /// A version 3 lamp, lit in green, the microphone followed, on a system
     /// that hears calls.
     fn control() -> (Control, Instant) {
-        let mut control = Control::new(CallSettings {
-            mic: true,
-            color: SLOT_RED,
-        });
+        let mut control = Control::new(FOLLOWED, true);
         let now = Instant::now();
-        control.step(now, Input::CallsAvailable(true));
         control.step(now, Input::Connected(control.on_connect()));
         control.step(
             now,
@@ -1034,11 +1014,7 @@ mod tests {
     #[test]
     fn the_monitor_runs_only_while_it_serves() {
         let now = Instant::now();
-        let mut control = Control::new(CallSettings {
-            mic: true,
-            color: SLOT_RED,
-        });
-        assert_eq!(control.step(now, Input::CallsAvailable(true)), []);
+        let mut control = Control::new(FOLLOWED, true);
         assert_eq!(
             control.step(now, Input::Connected(control.on_connect())),
             [Effect::Monitor(Some(1))]
@@ -1061,17 +1037,16 @@ mod tests {
             control.step(now, Input::Connected(control.on_connect())),
             [Effect::Monitor(Some(3))]
         );
-        assert_eq!(
-            control.step(now, Input::CallsAvailable(false)),
-            [Effect::Monitor(None)]
-        );
-        // The switch off from the start: no monitor at all.
-        let mut control = Control::new(CallSettings::default());
-        control.step(now, Input::CallsAvailable(true));
-        assert_eq!(
-            control.step(now, Input::Connected(control.on_connect())),
-            []
-        );
+        // The switch off, or a system that tells no call: no monitor at all.
+        for mut control in [
+            Control::new(CallSettings::default(), true),
+            Control::new(FOLLOWED, false),
+        ] {
+            assert_eq!(
+                control.step(now, Input::Connected(control.on_connect())),
+                []
+            );
+        }
     }
 
     #[test]
