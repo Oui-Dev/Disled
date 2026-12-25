@@ -84,8 +84,8 @@ Download the installer for your system from the
 | System | File |
 |---|---|
 | Windows 10 and 11 | `Disled_X.Y.Z_x64-setup.exe` |
-| macOS on Apple Silicon | `Disled_X.Y.Z_aarch64.dmg` |
-| Debian, Ubuntu and derivatives | `Disled_X.Y.Z_amd64.deb` |
+| macOS 13.3 or later, on Apple Silicon | `Disled_X.Y.Z_aarch64.dmg` |
+| Ubuntu 24.04, Debian 13 and later | `Disled_X.Y.Z_amd64.deb` |
 
 The installers carry no publisher certificate, so Windows and macOS warn
 once:

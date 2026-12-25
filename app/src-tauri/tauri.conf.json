@@ -23,8 +23,12 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "The Disled contributors",
+    "homepage": "https://github.com/Oui-Dev/Disled",
+    "targets": ["nsis", "app", "dmg", "deb"],
     "linux": {
       "deb": {
+        "depends": ["libc6 (>= 2.39)"],
         "files": {
           "/usr/lib/udev/rules.d/70-disled.rules": "linux/70-disled.rules"
         },
@@ -32,6 +36,7 @@
       }
     },
     "macOS": {
+      "minimumSystemVersion": "13.3",
       "signingIdentity": "-",
       "dmg": {
         "background": "installer/dmg-background.png"
