@@ -1,54 +1,50 @@
 # Changes of the plugin API
 
-The plugin API keeps version 2 (`"api": 2`) as long as it grows in
+The plugin API keeps version 3 (`"api": 3`) as long as it grows in
 compatible ways: a later app reads the plugins written for an earlier one,
 and an earlier app ignores the fields and capabilities that it does not
-know. Version 3 will come only with a change that breaks a plugin.
+know. Version 4 will come only with a change that breaks a plugin.
+
+## App 4.0: version 3
+
+The app reads version 3 only: the page of a plugin of version 2 says "Made for
+an earlier Disled" and leads to the catalog. When the plugin was on, the popup
+says "Needs an update, in the settings".
+
+To move a plugin to version 3:
+
+- `"api": 3`, and `plugin-3.schema.json` in `$schema`.
+- `capabilities` lists only `alert` and `lamp`
+  ([capabilities](manifest.md#capabilities)): `run`, `states` and `events`
+  say the rest by their presence. Without either, the field goes.
+- The id of a state no longer starts with a dash.
+
+For a plugin with events, the sender names the state in the address
+([events](events.md)), in place of the rules of the manifest:
+
+- `events.rules` goes. Each rule becomes the address that the sender calls
+  for its event: `/v1/<id>/state/<state>`, with `?alert` for an alert,
+  `/v1/<id>/clear` or `/v1/<id>/alert`. A choice that depends on what an
+  event holds moves to the sender.
+- The token goes, with its `X-Disled-Token` header. The header
+  `Content-Type: application/json` becomes required.
+- `{{url}}` and `{{token}}` in the block of the installation note stay as
+  they are written: write the address out.
+- `/v1/hooks/<id>` goes. Tell the users, in the note, to remove what they
+  pasted for it. Only that of `claude-code` still answers, `204`, and does
+  nothing.
+
+What version 3 adds:
+
+- `events.key` may be a list of pointers, and a key that leaves takes the
+  keys under it along ([the key](events.md#the-key)).
+- A `state` notification of a program may carry `"alert": true`
+  ([programs](programs.md#output)).
+- The log of a program says why Disled refused a line, a state or an alert.
+- A program gets the `PATH` of the login shell on macOS and Linux.
 
 ## App 3.0: version 2
 
-The colors become CIE 1931 chromaticities, as Philips Hue, Zigbee and
-Matter give them, and the app reads version 2 only: a plugin of version 1
-shows as unreadable until its update, which the catalog offers.
-
-- `"api": 2`.
-- The color of a state ([states](states.md#colors)): `warm` becomes
-  `warm_white`, and a state may have a color of the plugin's own,
-  `{ "x": 0.17, "y": 0.7 }`.
-- The `lamp` notifications ([reading the lamp](lamp.md)) give `color.x`
-  and `color.y`, the chromaticity of the light of the lamp, in the place
-  of `color.hex`. Slot 14 holds a color of a plugin itself, named after
-  the label of its state.
-- While the lamp follows a plugin, its color changes at most 4 times a
-  second: a state that comes sooner waits for its turn, the last one only.
-
-To move a plugin to version 2: `"api": 2`, `warm_white` for `warm`, and
-`color.x` and `color.y` for `color.hex`.
-
-## App 2.2
-
-- The `color.hex` of the built-in colors in the `lamp` notifications
-  ([reading the lamp](lamp.md)) follows the colors of the lamp: green
-  `#00F57A`, orange `#FF6F00`, red `#FF001C` and warm white `#FFAD59`, as
-  the app now shows them.
-- The `color.hex` of a custom color is always the color the lamp shows,
-  its largest channel at `FF`: a color saved with a darker code is
-  brightened once, to the color the lamp already showed.
-
-## App 2.1
-
-- The `lamp` capability: the program of the plugin reads the state of the
-  lamp and the presses on its lid on its standard input
-  ([reading the lamp](lamp.md)). The presses need firmware 2.1.0 or later.
-  An app 2.0 ignores the capability: the program then reads nothing.
-- The catalog of plugins, in a tab of the integrations window
-  ([sharing](sharing.md)).
-- [`plugin.schema.json`](plugin.schema.json), the JSON Schema of the
-  manifest.
-
-## App 2.0
-
-The first version of the API: the manifest, the `run`, `color`, `alert` and
-`events` capabilities, the states by key, the local address of the events,
-the notifications on the output of a program, and the approval by
-fingerprint.
+The colors became CIE 1931 chromaticities, and `warm` became `warm_white`
+([states](states.md#colors)). `color.x` and `color.y` took the place of
+`color.hex` in the `lamp` notifications ([reading the lamp](lamp.md)).

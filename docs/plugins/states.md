@@ -1,9 +1,9 @@
 # States and alerts
 
-A plugin with the `color` capability announces states, such as "working"
-or "waiting", each with a color. While the lamp follows the plugin, in the
-mode menu of the popup, it shows the color of the state of the plugin. A
-plugin with `alert` can also make the lamp breathe, whatever it follows.
+A plugin with `states` announces them, such as "working" or "waiting", each
+with a color. While the lamp follows the plugin, it shows the color of the
+state of the plugin. A plugin with `alert` can also make the lamp breathe,
+whatever it follows.
 
 ## States
 
@@ -18,14 +18,14 @@ plugin with `alert` can also make the lamp breathe, whatever it follows.
 
 | Field | Rule |
 |---|---|
-| `id` | `^[a-z0-9-]{1,32}$`, unique in the plugin |
-| `label` | a localized text of 40 characters at most, which the popup shows on the card of the integration |
+| `id` | `^[a-z0-9][a-z0-9-]{0,31}$`, unique in the plugin |
+| `label` | a localized text of 40 characters at most, which the popup shows |
 | `color` | its default color: `green`, `orange`, `red`, `warm_white`, or a color of the plugin's own, `{ "x": 0.17, "y": 0.7 }` ([colors](#colors)) |
 | `priority` | 1 to 9, 1 by default |
 | `ttl` | its time to live, 1 to 86 400 seconds: a key keeps the state that long without a new event |
 
-A plugin has 1 to 8 states. The user can give each state another color,
-built in or of their own, in the integrations window, and give it back the
+A plugin has 8 states at most. The user can give each state another color,
+built in or of their own, on the **Plugins** page, and give it back the
 color of the plugin. While the lamp follows the plugin, a new state changes
 the color of the lamp, never its power: a lamp turned off stays off. The
 lamp changes color at most 4 times a second: a state that comes sooner
@@ -50,15 +50,16 @@ A plugin keeps its states by key, such as one key for each session of a
 program, so that several sources share the lamp:
 
 - A program sets the state of a key, or of the key `default` without one
-  ([programs](programs.md#output)). The rules of a plugin with events take
-  the key from the event ([events](events.md#rules)).
+  ([programs](programs.md#output)). A plugin with events says where an event
+  holds its key ([events](events.md#the-key)).
 - The plugin shows the state of its live key of the highest priority, the
   most recent among equals.
 - A key whose state has a `ttl` dies when it runs out without a new state
-  for that key. A `clear` makes a key leave at once.
+  for that key. A `clear` makes a key leave at once, with the keys under it:
+  `a1` takes `a1/7` along, as a session its subagents.
 - Without a live key, the plugin shows its `idle` state once it has heard
   of something, and before that no state: the lamp keeps its color.
-- A plugin keeps 32 keys at most; past that, the key used least recently
+- A plugin keeps 256 keys at most; past that, the key used least recently
   goes.
 
 A program that stops loses its keys, and so does a plugin turned off.
@@ -78,5 +79,6 @@ plays one, whether or not the lamp follows it:
   and the breaths go on.
 
 A program asks for an alert with a notification
-([programs](programs.md#output)); a rule asks for one with `alert`
-([events](events.md#rules)).
+([programs](programs.md#output)), and an event with its address
+([events](events.md#the-address)). With a state, both ask for one only when
+the key really changes state.
