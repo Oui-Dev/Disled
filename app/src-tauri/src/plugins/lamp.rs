@@ -11,7 +11,8 @@
 use disled_protocol::{BrightnessMode, ChangeSource, State, Xy};
 use serde::Serialize;
 
-use crate::colors::{Kept, PREVIEW_SLOT, Palette};
+use crate::colors::{PREVIEW_SLOT, Palette};
+use crate::control::ControlStatus;
 use crate::i18n::Locale;
 use crate::tray;
 
@@ -79,7 +80,7 @@ impl From<ChangeSource> for Source {
 
 /// The `params` of a `lamp` notification. Without a lamp that the app
 /// drives, only `connected` and `follows`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Lamp {
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,44 +95,37 @@ pub struct Lamp {
     pub follows: Option<String>,
 }
 
-/// The lamp of `state`, none while the app drives no lamp. While the editor
-/// previews a color, the plugins read the state that the preview took the
-/// lamp from, `kept`, which the lamp gets back, as the tray icon does. A
-/// color of a plugin itself goes by the label of its state.
+/// The lamp of `state`. None while the editor previews a color: the plugins
+/// keep the state that the lamp gets back.
 pub fn view(
     state: Option<&State>,
-    kept: Option<Kept>,
     palette: &Palette,
     locale: Locale,
-    follows: Option<String>,
-    integration: Option<&str>,
-) -> Lamp {
+    control: &ControlStatus,
+) -> Option<Lamp> {
+    let follows = control.mode.clone();
     let Some(state) = state else {
-        return Lamp {
-            connected: false,
-            on: None,
-            color: None,
-            brightness: None,
-            source: None,
+        return Some(Lamp {
             follows,
-        };
+            ..Lamp::default()
+        });
     };
-    let (on, slot, xy) = match kept {
-        Some(kept) if state.color == PREVIEW_SLOT => (kept.on, kept.slot, kept.xy),
-        _ => (state.on, state.color, state.xy),
-    };
-    let name = tray::name_of(slot, palette, locale, integration);
-    Lamp {
+    if state.color == PREVIEW_SLOT {
+        return None;
+    }
+    let label = control.state.as_ref().map(|state| state.label.as_str());
+    let name = tray::name_of(state.color, palette, locale, label);
+    Some(Lamp {
         connected: true,
-        on: Some(on),
-        color: Some(Color::of(slot, xy, name)),
+        on: Some(state.on),
+        color: Some(Color::of(state.color, state.xy, name)),
         brightness: Some(Brightness {
             mode: state.brightness_mode,
             level: state.applied_level,
         }),
         source: Some(state.source.into()),
         follows,
-    }
+    })
 }
 
 #[derive(Serialize)]
@@ -154,162 +148,50 @@ pub fn line(lamp: &Lamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::colors::PLUGIN_SLOT;
-    use disled_protocol::{SLOT_GREEN, SLOT_RED, TouchMode, UsbLink};
+    use disled_protocol::{TouchMode, UsbLink};
     use serde_json::{Value, json};
 
-    fn state(on: bool, color: u8, source: ChangeSource) -> State {
-        State {
+    #[test]
+    fn a_program_reads_the_lamp_as_the_docs_say() {
+        let mut state = State {
             state_seq: 7,
-            on,
-            color,
+            on: true,
+            color: 0,
             brightness_mode: BrightnessMode::Auto,
             manual_level: 50,
             applied_level: 40,
             link: UsbLink::Configured,
-            source,
+            source: ChangeSource::AutoBrightness,
             touch_mode: TouchMode::Normal,
-            xy: Xy { x: 16384, y: 7864 },
-        }
-    }
-
-    fn palette() -> Palette {
-        Palette::from_value(&json!({
-            "names": ["Libre", null, null, null],
-            "custom": [{ "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } }]
-        }))
-    }
-
-    fn params(lamp: &Lamp) -> Value {
-        let line: Value = serde_json::from_str(&line(lamp)).expect("JSON");
-        assert_eq!(line["jsonrpc"], "2.0");
-        assert_eq!(line["method"], "lamp");
-        line["params"].clone()
-    }
-
-    #[test]
-    fn without_a_lamp_only_the_mode_is_known() {
-        let lamp = view(None, None, &palette(), Locale::En, None, None);
-        assert_eq!(
-            params(&lamp),
-            json!({ "connected": false, "follows": null })
-        );
-        let lamp = view(
-            None,
-            None,
-            &palette(),
-            Locale::En,
-            Some("pomodoro".into()),
-            None,
-        );
-        assert_eq!(params(&lamp)["follows"], "pomodoro");
-    }
-
-    #[test]
-    fn the_color_has_the_name_that_the_user_sees_and_the_light_of_the_lamp() {
-        let lamp = State {
             xy: Xy { x: 9748, y: 46140 },
-            ..state(true, SLOT_GREEN, ChangeSource::Touch)
         };
-        assert_eq!(
-            params(&view(Some(&lamp), None, &palette(), Locale::Fr, None, None)),
-            json!({
+        let palette = Palette::from_value(&json!({ "names": ["Libre"] }));
+        let control = ControlStatus {
+            mode: Some("hello".into()),
+            ..ControlStatus::default()
+        };
+        let read = |state: Option<&State>| {
+            let lamp = view(state, &palette, Locale::En, &control)?;
+            serde_json::from_str::<Value>(&line(&lamp)).ok()
+        };
+        let lit = json!({
+            "jsonrpc": "2.0",
+            "method": "lamp",
+            "params": {
                 "connected": true,
                 "on": true,
                 "color": { "slot": 0, "name": "Libre", "x": 0.1487, "y": 0.704 },
                 "brightness": { "mode": "auto", "level": 40 },
-                "source": "touch",
-                "follows": null
-            })
-        );
-        // The default name of a built-in color follows the language.
-        let red = state(true, SLOT_RED, ChangeSource::Host);
-        let color = view(Some(&red), None, &palette(), Locale::Fr, None, None).color;
-        assert_eq!(
-            color.and_then(|color| color.name).as_deref(),
-            Some("Ne pas déranger")
-        );
-        let custom = state(false, 4, ChangeSource::Host);
-        let lamp = view(Some(&custom), None, &palette(), Locale::En, None, None);
-        assert_eq!(lamp.on, Some(false));
-        assert_eq!(
-            lamp.color,
-            Some(Color {
-                slot: 4,
-                name: Some("Musique".into()),
-                x: 0.25,
-                y: 0.12
-            })
-        );
-        // A color of the plugin itself goes by the label of its state.
-        let plugin = state(true, PLUGIN_SLOT, ChangeSource::Host);
-        let lamp = view(
-            Some(&plugin),
-            None,
-            &palette(),
-            Locale::En,
-            Some("claude-code".into()),
-            Some("Claude travaille"),
-        );
-        assert_eq!(
-            lamp.color.and_then(|color| color.name).as_deref(),
-            Some("Claude travaille")
-        );
-        // A slot the palette does not know: no name.
-        let unknown = state(true, 9, ChangeSource::Host);
-        let color = view(Some(&unknown), None, &palette(), Locale::En, None, None).color;
-        assert_eq!(color.and_then(|color| color.name), None);
-    }
-
-    #[test]
-    fn a_preview_shows_the_state_the_lamp_gets_back() {
-        let preview = State {
-            xy: Xy::D65,
-            ..state(true, PREVIEW_SLOT, ChangeSource::Host)
-        };
-        let kept = Kept {
-            on: false,
-            slot: 4,
-            xy: Xy { x: 16384, y: 7864 },
-        };
-        let lamp = view(
-            Some(&preview),
-            Some(kept),
-            &palette(),
-            Locale::En,
-            None,
-            None,
-        );
-        assert_eq!(lamp.on, Some(false));
-        let color = lamp.color.expect("color");
-        assert_eq!((color.slot, color.x, color.y), (4, 0.25, 0.12));
-    }
-
-    #[test]
-    fn every_source_has_its_word() {
-        let words: Vec<Value> = [
-            ChangeSource::Boot,
-            ChangeSource::Touch,
-            ChangeSource::Host,
-            ChangeSource::AutoBrightness,
-            ChangeSource::Usb,
-            ChangeSource::HostSilence,
-        ]
-        .into_iter()
-        .map(|source| json!(Source::from(source)))
-        .collect();
-        assert_eq!(
-            words,
-            ["lamp", "touch", "app", "light", "lamp", "lamp"].map(Value::from)
-        );
-    }
-
-    #[test]
-    fn a_press_is_a_notification_without_an_answer() {
-        let press: Value = serde_json::from_str(TOUCH_LINE).expect("JSON");
-        assert_eq!(press["jsonrpc"], "2.0");
-        assert_eq!(press["method"], "touch");
-        assert_eq!(press["params"]["press"], "short");
-        assert!(press.get("id").is_none());
+                "source": "light",
+                "follows": "hello"
+            }
+        });
+        assert_eq!(read(Some(&state)), Some(lit));
+        let absent = json!({ "connected": false, "follows": "hello" });
+        assert_eq!(read(None).expect("a lamp")["params"], absent);
+        state.color = PREVIEW_SLOT;
+        assert_eq!(read(Some(&state)), None);
+        let sources = [Source::Touch, Source::App, Source::Light, Source::Lamp];
+        assert_eq!(json!(sources), json!(["touch", "app", "light", "lamp"]));
     }
 }

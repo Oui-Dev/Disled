@@ -3,27 +3,32 @@
 The plugins that people share live in the catalog,
 [Oui-Dev/Disled-plugins](https://github.com/Oui-Dev/Disled-plugins): one
 folder a plugin, under the MIT license, which its maintainers review at
-every version. Disled 2.1 and later install them from the **Catalog** tab
-of the integrations window.
+every version. Disled installs them from its **Plugins** page.
 
-## The Catalog tab
+## In the app
 
-The tab reads the catalog when it opens, and only then: Disled reaches the
-network for it at no other time. Each plugin shows its name, its author,
-its version, its description and what it can do, with **Install**,
-**Update to …** when the catalog has a later version than the one
-installed, or **Installed**. **Sources** opens its folder on GitHub.
+Disled reads the index of the catalog from the network when the user opens the
+**Plugins** page, and once a day while a plugin that came from it is installed,
+unless the daily check for updates is off. The files of a plugin come only when the
+user installs it. An installed plugin shows its update when the catalog has a
+later version, or when Disled cannot read the one installed, such as a plugin
+made for an earlier version of the API.
 
 An install:
 
-1. downloads the zip of the plugin, and checks its size and its SHA-256
-   against the index;
-2. unpacks it, and checks that it holds the plugin of that id with the
-   files of the index, by their [fingerprint](README.md#approval);
+1. downloads the zip of the plugin, and checks its SHA-256 against the
+   signed index, which settles what it holds;
+2. unpacks it;
 3. puts it in the plugins folder, in place of the plugin of the same id,
-   whose token and colors stay;
+   whose colors stay;
 4. asks for the approval, as for any plugin: the plugin stays off until the
-   user accepts what it will be able to do.
+   user accepts what it will be able to do. An update of a plugin that is on
+   keeps its approval when it asks for nothing more: no new
+   [capability](manifest.md#capabilities), and the same command. The update of
+   one made for an earlier version of the API always asks.
+
+Disled then says of the plugin that the catalog reviewed it, for as long as
+its files stay those of the zip.
 
 Disled refuses an index that the catalog key did not sign: the
 `index.json.sig` of the catalog, in the format of `tauri signer`, signs
@@ -38,15 +43,16 @@ The catalog publishes on GitHub Pages, at
 
 | File | Content |
 |---|---|
-| `index.json` | `{ "schema": 1, "plugins": [...] }`, a plugin being `{ "manifest", "size", "sha256", "fingerprint" }` |
+| `index.json` | `{ "schema": 1, "plugins": [...] }`, a plugin being `{ "manifest", "sha256", "fingerprint" }` |
 | `index.json.sig` | the signature of `index.json` with the catalog key |
 | `zips/<id>-<version>.zip` | the files of the plugin, `plugin.json` at the root, and the license of the catalog |
 
 `manifest` is the `plugin.json` of the plugin, which Disled reads as it
 reads the manifests of the plugins folder: a plugin that this version of
-the app cannot read, such as one of a later API, stays out of the tab.
-`size` and `sha256` are those of the zip, `fingerprint` that of its files.
-An index of a later `schema` asks for a later app.
+the app cannot read, such as one of another API, or that has no command for
+this system, does not show.
+`sha256` is that of the zip. `fingerprint`, that of the files, serves the
+check of the catalog. An index of a later `schema` asks for a later app.
 
 ## Publish a plugin
 
@@ -55,27 +61,17 @@ An index of a later `schema` asks for a later app.
 2. Fork the catalog, and add its folder as `plugins/<id>/`, with a
    `README.md` for its users.
 3. Open a pull request. Its checks run the manifest against the
-   [schema](plugin.schema.json) and the rules of the catalog, and list what
+   [schema](plugin-3.schema.json) and the rules of the catalog, and list what
    the plugin asks for; then a maintainer reads every file.
-4. Once merged, the plugin shows in the Catalog tab of every Disled 3.0 and
+4. Once merged, the plugin shows in the catalog of every Disled 4.0 and
    later, within minutes.
 
-The rules, in short
-([CONTRIBUTING.md](https://github.com/Oui-Dev/Disled-plugins/blob/main/CONTRIBUTING.md)
-of the catalog):
-
-- **MIT** for every plugin.
-- **Sources only**, which the review reads: no binary, no minified code, no
-  dependency to install.
-- The command starts with a runtime that the user installs: `node`,
-  `deno`, `bun`, `python3`, `python` or `pwsh`.
-- The description and the README say what the plugin does beyond the lamp,
-  the network above all.
-- A new version for any change of its files: Disled offers an update only
-  for a later version.
+The [rules of the catalog](https://github.com/Oui-Dev/Disled-plugins/blob/main/CONTRIBUTING.md)
+say what a plugin may hold. A change of its files needs a new version:
+Disled offers an update only for a later one.
 
 ## Without the catalog
 
 A plugin also travels as a zip file
-([Import a plugin](README.md#where-plugins-live)): no one reviewed it, so
+([import](README.md#where-plugins-live)): no one reviewed it, so
 only import plugins from people you trust.

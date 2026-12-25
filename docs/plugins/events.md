@@ -1,61 +1,55 @@
 # Events
 
-A plugin with the `events` capability gets its events from a program that
-Disled does not run, such as Claude Code: that program sends JSON to a
-local address, and rules of the manifest turn each event into a state or
-an alert. Disled runs nothing of such a plugin.
+A plugin with `events` gets its events from a program that Disled does not
+run, such as Claude Code: at each event, that program calls a local address,
+which says the state or the alert that it wants. Disled runs nothing of such
+a plugin.
 
-## Rules
+## The address
+
+| Request | Effect |
+|---|---|
+| `POST /v1/<id>/state/<state>` | the key of the event takes that state, one of the manifest ([states](states.md#keys)) |
+| `POST /v1/<id>/state/<state>?alert` | the same, with an [alert](states.md#alerts) when the key really changes state: a repeated event does not alert again |
+| `POST /v1/<id>/clear` | the key of the event leaves, with the keys under it |
+| `POST /v1/<id>/alert` | an alert alone |
+
+`<id>` is the id of the plugin, on `http://127.0.0.1:47831`. The body is the
+JSON of the event, whatever it holds, or `{}`:
+
+```sh
+curl 'http://127.0.0.1:47831/v1/my-tool/state/waiting?alert' \
+  -H "Content-Type: application/json" -d '{"session":"a1"}'
+```
+
+These are the three verbs of a program ([programs](programs.md#output)).
+`?alert` and `/alert` need the `alert`
+[capability](manifest.md#capabilities).
+
+## The key
 
 ```json
-"events": {
-  "from": "My tool",
-  "key": "/session",
-  "rules": [
-    { "when": { "/event": "end" }, "clear": true },
-    { "when": { "/event": ["question", "permission"] }, "state": "waiting", "alert": true },
-    { "when": { "/event": "done", "/background": { "nonEmpty": true } }, "state": "busy" },
-    { "when": { "/event": "done" }, "state": "idle" }
-  ]
-}
+"events": { "from": "My tool", "key": ["/session", "/agent"] }
 ```
 
 - `from` names the program, a localized text of 40 characters at most, in
   the approval and in the window.
-- `key` is a [JSON pointer](https://www.rfc-editor.org/rfc/rfc6901) to the
-  value that tells the sources apart, such as a session
-  ([keys](states.md#keys)). Without it, or when the value is missing, the
-  key is `default`.
-- `when` holds conditions that must all hold, 8 at most. Each key is a JSON
-  pointer, `""` for the whole event; its value is a text, a number or a
-  boolean (equal), a list of them (one of them), `{ "nonEmpty": true }` (a
-  text or a list with something in it) or `{ "exists": false }`.
-- The actions are `state` (the key takes that state, one of the manifest),
-  `alert` alone or with `state`, `clear` (the key leaves) and `ignore`.
-- The first rule that matches wins. An event that none matches does
-  nothing. 64 rules at most.
-- With `state`, `alert: true` alerts only when the key really changes
-  state: a repeated event does not alert again.
+- `key` says where an event tells its source, such as a session
+  ([keys](states.md#keys)): a
+  [JSON pointer](https://www.rfc-editor.org/rfc/rfc6901), or a list of them
+  from the widest to the narrowest. The values, texts or numbers, make the
+  key with `/` between them, without those that the event lacks:
+  `a1/7` for `{ "session": "a1", "agent": 7 }`, `a1` for
+  `{ "session": "a1" }`. Without any, the key is `default`.
 
-Disled reads only the fields that the rules name, then drops the event:
-nothing of it is kept or written to a log.
+A `clear` takes the keys under its own along: the end of the session `a1`
+ends `a1/7`, and the end of `a1/7` leaves `a1`.
 
-## The address
+Disled reads only these values, then drops the event: nothing of it is kept
+or written to a log. Send only what the key needs all the same: while Disled
+is closed, another program of the computer may hold the port.
 
-The program sends each event as JSON in a `POST` request to
-`http://127.0.0.1:47831/v1/hooks/<id>`, with the token of the plugin in the
-`X-Disled-Token` header:
-
-```sh
-curl -X POST http://127.0.0.1:47831/v1/hooks/my-tool \
-  -H "X-Disled-Token: dl_…" -H "Content-Type: application/json" \
-  -d '{"event":"done","session":"a1"}'
-```
-
-Disled makes the token when the user approves the plugin, and the details
-of the plugin offer to make a new one, which ends the old one. The
-[installation note](manifest.md#the-installation-note) carries both:
-`{{url}}` and `{{token}}` in its block become the address and the token.
+## The answers
 
 The server answers at once with `204` and an empty body, then handles the
 event. Its other answers are short texts:
@@ -63,28 +57,44 @@ event. Its other answers are short texts:
 | Status | When |
 |---|---|
 | `204` | the event is taken, or dropped because the plugin is off, so that its program shows no error |
-| `400` | the body is not JSON |
-| `401` | wrong or missing token |
-| `403` | a request that names another host, or carries an `Origin` header, as every browser request does |
-| `404` | no approved plugin with events of that id |
+| `400`, `422` | the body is not JSON that Disled can read, or something else than `?alert` follows the state |
+| `403` | a request that names another host, or carries an `Origin` header, as every browser request does, or an alert without the `alert` capability |
+| `404` | no approved plugin with events of that id, or no state of that name, which the text gives |
 | `405` | another method than `POST` |
-| `408` | a body that takes more than 5 s to arrive |
 | `413` | a body over 8 MiB |
+| `415` | no `Content-Type: application/json` |
 | `503` | 256 events already wait |
 
-The server listens on `127.0.0.1` only, and only while an approved plugin
-has events. If another program holds port 47831, Disled tries again every
-30 s, and the integrations window says so.
+The server listens on `127.0.0.1` only, and only while there is a plugin with
+events that the user approved, even if its files changed since or are made for
+an earlier version of the API. If another program holds port 47831, Disled
+tries again every 30 s, and the windows say so. Any program of the computer
+can call it: all it can do is choose a state of a plugin that the user
+approved, or ask for its alert. A web page cannot.
+
+`/v1/hooks/claude-code`, the address of the Claude Code plugin in version 2,
+answers `204` and does nothing, so that the hooks that a user pasted for it
+show no error until they are removed.
 
 ## Behind a proxy
 
 A program that sends its events through an HTTP proxy, set with
 `HTTPS_PROXY` or `HTTP_PROXY`, must not send `127.0.0.1` to that proxy. If
 the events of a plugin never arrive behind a proxy, add `127.0.0.1` to
-`NO_PROXY` in the environment of that program.
+`NO_PROXY` in the environment of that program, or call `curl` with
+`--noproxy '*'`.
+
+## From WSL, SSH or a container
+
+The program must run on the same system as Disled, since the server listens
+on `127.0.0.1` only. In WSL 2, set `networkingMode=mirrored` under `[wsl2]`
+in `.wslconfig`, with Windows 11 22H2 or later
+([WSL](https://learn.microsoft.com/en-us/windows/wsl/networking)). A session
+over SSH or in a container does not reach Disled.
 
 ## An example
 
 The [Claude Code plugin](https://github.com/Oui-Dev/Disled-plugins/tree/main/plugins/claude-code)
-of the catalog turns the hooks of Claude Code into three states: its
-rules, and its installation note with the block of hooks.
+of the catalog gives Claude Code three states. Its hooks, the calls to these
+addresses, are a plugin of Claude Code itself, in the same folder, which one
+line installs.

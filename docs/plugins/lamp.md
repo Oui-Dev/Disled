@@ -8,7 +8,7 @@ brightness of the lamp, and when you touch it". Only the programs that
 Disled runs read the lamp: there is no address for other programs.
 
 ```json
-"capabilities": ["run", "color", "lamp"]
+"capabilities": ["lamp"]
 ```
 
 ## Notifications
@@ -39,7 +39,7 @@ notification per line, without `id`: it answers none.
 | `brightness.mode` | `auto`, after the light of the room, or `manual` |
 | `brightness.level` | the level in use, in percent |
 | `source` | what made the latest change: `touch`, the lid; `app`, the user in the app, a plugin or a call; `light`, the automatic brightness; `lamp`, the lamp itself, at its start or when the USB link changes |
-| `follows` | the id of the integration the lamp follows, `null` in manual mode |
+| `follows` | the id of the plugin the lamp follows, `null` in manual mode |
 
 The color keeps its slot while the lamp is off: it is the one the lamp
 shows when it lights again. The default names of the built-in colors are
@@ -62,7 +62,7 @@ of every one, whatever the lamp does with it:
 | The lamp | What a short press does on the lamp | The program reads |
 |---|---|---|
 | in manual mode, on | the next color of the touch cycle | `touch`, then `lamp` with the new color and `"source":"touch"` |
-| follows an integration | nothing | `touch` |
+| follows a plugin | nothing | `touch` |
 | off | nothing | `touch` |
 | breathes an alert | nothing, and the breaths go on | `touch` |
 
@@ -71,7 +71,7 @@ to tell a program that you saw its alert, even while the lamp follows it.
 A long press turns the lamp off or on: the program reads it as a `lamp`
 with `"source":"touch"`, and no `touch`.
 
-- During the self-test of the Diagnostics window, the touch belongs to the
+- During the test of the lamp (page **Maintenance**), the touch belongs to the
   test: no `touch` comes.
 - A program never reads a press made while it was not running. One that
   reads late gets the last 16 presses.

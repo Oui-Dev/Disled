@@ -1,0 +1,509 @@
+{
+  "$id": "https://raw.githubusercontent.com/Oui-Dev/Disled/main/docs/plugins/plugin-3.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "run"
+      ]
+    },
+    {
+      "required": [
+        "events"
+      ]
+    }
+  ],
+  "definitions": {
+    "BuiltIn": {
+      "enum": [
+        "green",
+        "orange",
+        "red",
+        "warm_white"
+      ],
+      "type": "string"
+    },
+    "Capability": {
+      "description": "What a plugin asks for beyond what its other fields say.",
+      "oneOf": [
+        {
+          "const": "alert",
+          "description": "Show an alert on the lamp.",
+          "type": "string"
+        },
+        {
+          "const": "lamp",
+          "description": "Read the state of the lamp and its presses, on the input of its\nprogram.",
+          "type": "string"
+        }
+      ]
+    },
+    "Chromaticity": {
+      "additionalProperties": false,
+      "description": "A CIE 1931 chromaticity, x + y at most 1.",
+      "properties": {
+        "x": {
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "Color": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BuiltIn"
+        },
+        {
+          "$ref": "#/definitions/Chromaticity"
+        }
+      ],
+      "description": "A built-in color by its name, or a color of the plugin itself."
+    },
+    "Events": {
+      "additionalProperties": false,
+      "description": "The events of a program that Disled does not run.",
+      "properties": {
+        "from": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/localized_text40"
+            }
+          ],
+          "description": "Who sends them, such as \"Claude Code\"."
+        },
+        "key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Pointers"
+            }
+          ],
+          "description": "Where an event says what tells the sources apart, such as a session:\na JSON pointer (RFC 6901), or a list of them from the widest to the\nnarrowest."
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "Icon": {
+      "description": "The icon of a plugin, puzzle when there is none.",
+      "enum": [
+        "terminal",
+        "timer",
+        "bot",
+        "code",
+        "git-branch",
+        "calendar",
+        "bell",
+        "mail",
+        "message-square",
+        "music",
+        "headphones",
+        "coffee",
+        "zap",
+        "puzzle"
+      ],
+      "type": "string"
+    },
+    "Id": {
+      "description": "The id of a plugin or of a state: a lowercase letter or digit, then up to\n31 of them or dashes.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+      "type": "string"
+    },
+    "Note": {
+      "additionalProperties": false,
+      "description": "What the user must do, such as paste a block into another program.",
+      "properties": {
+        "block": {
+          "description": "A text to copy, or JSON that shows with 2 spaces of indentation: 16\nKiB at most."
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/text64"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file the block goes into, such as \"settings.json\"."
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/localized_Array_of_text500"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Paragraphs, where a passage between backquotes shows as code."
+        }
+      },
+      "type": "object"
+    },
+    "Pointer": {
+      "description": "A JSON pointer, such as `/session_id`.",
+      "pattern": "^/",
+      "type": "string"
+    },
+    "Pointers": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Pointer"
+        },
+        {
+          "items": {
+            "$ref": "#/definitions/Pointer"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Run": {
+      "additionalProperties": false,
+      "description": "The command of the program for each system, else the default one. A\nsystem without either cannot run the plugin.",
+      "minProperties": 1,
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/command"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "linux": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/command"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "macos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/command"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "windows": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/command"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SemVer": {
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+      "type": "string"
+    },
+    "State": {
+      "additionalProperties": false,
+      "description": "A state of the plugin, and its color unless the user picks another.",
+      "properties": {
+        "color": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Color"
+            }
+          ],
+          "description": "Its color, which the user can change: a built-in color, or a color of\nthe plugin itself."
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "label": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/localized_text40"
+            }
+          ],
+          "description": "What the windows show, in plain text."
+        },
+        "priority": {
+          "description": "1 by default: the live key of the highest priority gives the state.",
+          "maximum": 9,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "ttl": {
+          "description": "The seconds that a key keeps this state without a new event.",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "color"
+      ],
+      "type": "object"
+    },
+    "command": {
+      "additionalItems": {
+        "type": "string"
+      },
+      "description": "The program, never a batch file, then its arguments.",
+      "items": [
+        {
+          "minLength": 1,
+          "not": {
+            "pattern": "\\.([bB][aA][tT]|[cC][mM][dD])$"
+          },
+          "type": "string"
+        }
+      ],
+      "minItems": 1,
+      "type": "array"
+    },
+    "localized_Array_of_text500": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/definitions/text500"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/definitions/text500"
+            },
+            "type": "array"
+          },
+          "minProperties": 1,
+          "type": "object"
+        }
+      ],
+      "description": "One for every language, or an object by language, such as { \"en\": …, \"fr\": … }."
+    },
+    "localized_text300": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/text300"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/definitions/text300"
+          },
+          "minProperties": 1,
+          "type": "object"
+        }
+      ],
+      "description": "One for every language, or an object by language, such as { \"en\": …, \"fr\": … }."
+    },
+    "localized_text40": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/text40"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/definitions/text40"
+          },
+          "minProperties": 1,
+          "type": "object"
+        }
+      ],
+      "description": "One for every language, or an object by language, such as { \"en\": …, \"fr\": … }."
+    },
+    "text300": {
+      "maxLength": 300,
+      "minLength": 1,
+      "type": "string"
+    },
+    "text32": {
+      "maxLength": 32,
+      "minLength": 1,
+      "type": "string"
+    },
+    "text40": {
+      "maxLength": 40,
+      "minLength": 1,
+      "type": "string"
+    },
+    "text500": {
+      "maxLength": 500,
+      "minLength": 1,
+      "type": "string"
+    },
+    "text64": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "description": "`plugin.json`, version 3 of the plugin API of Disled\n(docs/plugins/manifest.md). The schema refuses the fields and values that\nthe app ignores, which are typos most of the time.",
+  "if": {
+    "properties": {
+      "capabilities": {
+        "contains": {
+          "const": "lamp"
+        }
+      }
+    },
+    "required": [
+      "capabilities"
+    ]
+  },
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema, for the editor.",
+      "type": "string"
+    },
+    "api": {
+      "const": 3,
+      "description": "The version of the plugin API."
+    },
+    "author": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/text40"
+        }
+      ],
+      "description": "Shown after \"by\"."
+    },
+    "capabilities": {
+      "description": "`alert` and `lamp`, which the approval lists with what the other\nfields say.",
+      "items": {
+        "$ref": "#/definitions/Capability"
+      },
+      "type": "array"
+    },
+    "description": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/localized_text300"
+        }
+      ],
+      "description": "What the plugin does, in plain text."
+    },
+    "events": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Events"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "icon": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/Icon"
+        }
+      ],
+      "default": "puzzle"
+    },
+    "id": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/Id"
+        }
+      ],
+      "description": "The name of the folder of the plugin."
+    },
+    "idle": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The id of the state shown when no key is alive."
+    },
+    "name": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/text32"
+        }
+      ],
+      "description": "The name that the windows show."
+    },
+    "note": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Note"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Run"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "states": {
+      "description": "The states of the plugin, whose ids differ. With them, the lamp can\nfollow the plugin.",
+      "items": {
+        "$ref": "#/definitions/State"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "version": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/SemVer"
+        }
+      ],
+      "description": "The version of the plugin, in SemVer, such as 1.2.0."
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "version",
+    "author",
+    "description",
+    "api"
+  ],
+  "then": {
+    "required": [
+      "run"
+    ]
+  },
+  "title": "Disled plugin manifest",
+  "type": "object"
+}
