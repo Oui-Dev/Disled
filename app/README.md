@@ -27,11 +27,6 @@ configuration folder of the installed app, since both have the same
 identifier: the same settings, colors and plugins
 ([docs/plugins](../docs/plugins/README.md#where-plugins-live)).
 
-On Linux, the calls read the sound server through `libpulse.so.0`, which the
-app loads when it starts, if the system has it (`libpulse0` on Debian and
-Ubuntu). Nothing links to it, so the build needs no `libpulse-dev`, and
-without it the app runs with no **Calls** group.
-
 To try a lamp update from `tauri dev`, install wchisp on the PATH
 (`cargo install wchisp@0.3.0 --locked`). The app offers only published
 firmware signed with the update key, but a debug build also takes a local
