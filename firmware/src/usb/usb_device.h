@@ -29,7 +29,7 @@ usb_link_t usb_device_link(void);
 
 /* Queues a message report. False if the queue is full or no host is
  * listening; the caller decides whether that matters. */
-bool usb_hid_send(const uint8_t payload[PROTO_REPORT_SIZE]);
+bool usb_hid_send(const proto_report_t *message);
 
 /* Nothing waits to go out. The messages the lamp sends on its own wait for
  * it, so that they never fill the queue while the host reads nothing (Linux
@@ -37,7 +37,7 @@ bool usb_hid_send(const uint8_t payload[PROTO_REPORT_SIZE]);
 bool usb_hid_idle(void);
 
 /* Pops a received command report. False if none is waiting. */
-bool usb_hid_receive(uint8_t payload[PROTO_REPORT_SIZE]);
+bool usb_hid_receive(proto_report_t *command);
 
 #if DISLED_DEBUG
 /* Console stream over CDC. Reads what arrived; writes are dropped while

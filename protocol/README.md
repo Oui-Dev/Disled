@@ -479,24 +479,25 @@ To stay compatible with these changes:
 ## Test vectors
 
 [`vectors/v3.json`](vectors/v3.json) lists commands and messages with their
-exact bytes. The firmware unit tests (`firmware/test/test_protocol`) and the
-Rust codec tests (`crates/disled-protocol`, used by the desktop app) both
-check their codec against it, so the two sides cannot drift apart.
+exact bytes. The firmware unit tests (`firmware/test/test_protocol`) check
+the C structs against it, and the tests of `crates/disled-protocol`, which
+the desktop app uses, check the Rust codec: the two sides cannot drift apart.
 
 Fields of a vector:
 
-- `bytes`: the significant start of the 63-byte payload, as hexadecimal
-  pairs; the rest of the payload is zero.
-- commands: `status` (`ok`, `unknown_command`, `bad_length`,
-  `bad_value`), `type`, `seq` and, when relevant, `set_state`,
-  `telemetry_period_ms`, `auto_bias`, `set_color` (a slot and its `xy`),
-  `color_slot`, `touch_cycle`, `alert` or `touch_sensitivity`. `"canonical": false` marks
-  bytes that a decoder must accept but an encoder never produces (non-zero
-  unselected fields, extra body bytes).
-- messages: `kind` and the decoded fields; an `info` gives its `protocol`
-  version. `"canonical": false` marks a message only a decoder is tested
+- `name`, and `bytes`: the significant start of the 63-byte payload, as
+  hexadecimal pairs; the rest of the payload is zero.
+- commands: `seq` and `status` (`ok`, `unknown_command`, `bad_length`,
+  `bad_value`). When the status is `ok`, `command` holds the
+  JSON of the Rust type `Command`. `"canonical": false` marks bytes that a
+  decoder must accept but an encoder never produces (non-zero unselected
+  fields, extra body bytes).
+- messages: `seq`, and `message`, the JSON of the Rust type `Message`. The
+  `capabilities` of an `INFO` stand next to it, since the Rust type leaves
+  them out. `"canonical": false` marks a message only a decoder is tested
   with: a body longer than this version defines, or a message of an older
-  lamp. `"decode_error"` marks a message that a version 3 decoder refuses,
-  with the reason: `body_too_short`, for the 9-byte `STATE` of a version 1
-  lamp, or `bad_value`, for an unknown value of an enumeration.
-  The firmware tests leave these out.
+  lamp.
+- `"decode_error"` marks a message that a version 3 decoder refuses, with
+  the reason: `body_too_short`, for the 9-byte `STATE` of a version 1 lamp,
+  or `bad_value`, for an unknown value of an enumeration. Such a vector has
+  neither `seq` nor `message`, and the firmware tests leave it out.

@@ -56,7 +56,16 @@ uint16_t app_level_permille(void)
 
 bool app_set_touch_cycle(const touch_cycle_t *cycle)
 {
-    return touch_cycle_set(&app.cycle, cycle->slots, cycle->count, app.palette.defined);
+    /* A body may carry anything past its count. */
+    touch_cycle_t next = { .count = cycle->count };
+    for (uint32_t i = 0; i < cycle->count; i++) {
+        if (!palette_defined(&app.palette, cycle->slots[i])) {
+            return false;
+        }
+        next.slots[i] = cycle->slots[i];
+    }
+    app.cycle = next;
+    return true;
 }
 
 bool app_set_color(uint32_t slot, xy16_t color)
@@ -370,9 +379,7 @@ void app_diagnostics(proto_diagnostics_t *diagnostics)
         .boots = stats.boots,
         .watchdog_resets = stats.watchdog_resets,
         .faults = stats.faults,
-        .fault_mcause = stats.last.mcause,
-        .fault_mepc = stats.last.mepc,
-        .fault_mtval = stats.last.mtval,
+        .last_fault = { stats.last.mcause, stats.last.mepc, stats.last.mtval },
         .stack_free_min = bsp_stack_free_min(),
         .i2c_errors = i2c_bus_error_count(),
         .light_sensor_probes = app.als.probes,

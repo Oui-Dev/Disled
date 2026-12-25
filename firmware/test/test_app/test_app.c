@@ -19,15 +19,6 @@
 #define SLOT    5
 #define BLUE_XY 0x33, 0x27, 0xC3, 0x0F /* x and y, 16 bits each, little-endian */
 
-/* Where the fields of a STATE and the bodies of the others start. */
-enum {
-    BODY = PROTO_HEADER_SIZE,
-    STATE_ON = BODY + 2,
-    STATE_COLOR = BODY + 3,
-    STATE_SOURCE = BODY + 8,
-    STATE_TOUCH_MODE = BODY + 9,
-};
-
 static uint8_t s_seq; /* of the last command */
 
 static void run(uint32_t duration_ms)
@@ -57,34 +48,34 @@ static size_t count_of(uint8_t type)
 {
     size_t count = 0;
     for (size_t i = 0; i < hw.sent_count; i++) {
-        count += (hw.sent[i][0] == type) ? 1u : 0u;
+        count += (hw.sent[i].type == type) ? 1u : 0u;
     }
     return count;
 }
 
-static const uint8_t *the_only(uint8_t type)
+static const proto_report_t *the_only(uint8_t type)
 {
     TEST_ASSERT_EQUAL_UINT(1, count_of(type));
     size_t i = 0;
-    while (hw.sent[i][0] != type) {
+    while (hw.sent[i].type != type) {
         i++;
     }
-    return hw.sent[i];
+    return &hw.sent[i];
 }
 
-static const uint8_t *send_command(uint8_t type, const uint8_t *body, size_t length)
+static const proto_report_t *send_command(uint8_t type, const uint8_t *body, size_t length)
 {
-    memset(hw.command, 0, sizeof hw.command);
-    hw.command[0] = type;
-    hw.command[1] = ++s_seq;
-    hw.command[2] = (uint8_t)length;
-    memcpy(&hw.command[BODY], body, length);
+    memset(&hw.command, 0, sizeof hw.command);
+    hw.command.type = type;
+    hw.command.seq = ++s_seq;
+    hw.command.length = (uint8_t)length;
+    memcpy(&hw.command.body, body, length);
     hw.command_waits = true;
     hw.sent_count = 0;
     app_poll(hw.now_ms);
     TEST_ASSERT_GREATER_THAN_UINT_MESSAGE(0, hw.sent_count, "no answer");
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(s_seq, hw.sent[0][1], "the seq of the command");
-    return hw.sent[0];
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(s_seq, hw.sent[0].seq, "the seq of the command");
+    return &hw.sent[0];
 }
 
 /* The bytes follow a first one that is not sent, for a body without any. */
@@ -95,25 +86,25 @@ static const uint8_t *send_command(uint8_t type, const uint8_t *body, size_t len
 #define SET_STATE(field, on, color, touch_mode) \
     COMMAND(PROTO_CMD_SET_STATE, field, on, color, 0, 0, touch_mode)
 
-static void expect_ack(const uint8_t *answer)
+static void expect_ack(const proto_report_t *answer)
 {
-    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_ACK, answer[0]);
-    TEST_ASSERT_EQUAL_HEX8(hw.command[0], answer[BODY]);
+    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_ACK, answer->type);
+    TEST_ASSERT_EQUAL_HEX8(hw.command.type, answer->body.ack.command);
 }
 
-static void expect_error(proto_status_t error, const uint8_t *answer)
+static void expect_error(proto_status_t error, const proto_report_t *answer)
 {
-    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_ERROR, answer[0]);
-    TEST_ASSERT_EQUAL_HEX8(hw.command[0], answer[BODY]);
-    TEST_ASSERT_EQUAL_UINT8(error, answer[BODY + 1]);
+    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_ERROR, answer->type);
+    TEST_ASSERT_EQUAL_HEX8(hw.command.type, answer->body.error.command);
+    TEST_ASSERT_EQUAL_UINT8(error, answer->body.error.error);
 }
 
 static void expect_lamp(bool on, uint8_t color)
 {
-    const uint8_t *answer = COMMAND(PROTO_CMD_GET_STATE);
-    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_STATE, answer[0]);
-    TEST_ASSERT_EQUAL_UINT8(on, answer[STATE_ON]);
-    TEST_ASSERT_EQUAL_UINT8(color, answer[STATE_COLOR]);
+    const proto_report_t *answer = COMMAND(PROTO_CMD_GET_STATE);
+    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_STATE, answer->type);
+    TEST_ASSERT_EQUAL_UINT8(on, answer->body.state.on);
+    TEST_ASSERT_EQUAL_UINT8(color, answer->body.state.color);
 }
 
 static void expect_dark(void)
@@ -190,10 +181,10 @@ static void test_the_touch_acts_and_the_host_hears_of_it(void)
 {
     press(200);
     TEST_ASSERT_EQUAL_UINT(2, hw.sent_count);
-    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_TOUCH, hw.sent[0][0]);
-    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_STATE, hw.sent[1][0]);
-    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_ORANGE, hw.sent[1][STATE_COLOR]);
-    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_TOUCH, hw.sent[1][STATE_SOURCE]);
+    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_TOUCH, hw.sent[0].type);
+    TEST_ASSERT_EQUAL_HEX8(PROTO_MSG_STATE, hw.sent[1].type);
+    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_ORANGE, hw.sent[1].body.state.color);
+    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_TOUCH, hw.sent[1].body.state.source);
 
     hw.sent_count = 0;
     press(2500);
@@ -209,9 +200,9 @@ static void test_the_touch_acts_and_the_host_hears_of_it(void)
 
     /* A change of the host never passes for a touch: the app would take it for
      * the choice of the user. */
-    const uint8_t *state = SET_STATE(LAMP_FIELD_COLOR, 0, LAMP_COLOR_RED, 0);
-    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_RED, state[STATE_COLOR]);
-    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST, state[STATE_SOURCE]);
+    const proto_state_t *state = &SET_STATE(LAMP_FIELD_COLOR, 0, LAMP_COLOR_RED, 0)->body.state;
+    TEST_ASSERT_EQUAL_UINT8(LAMP_COLOR_RED, state->color);
+    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST, state->source);
 }
 
 static void test_an_emptied_color_leaves_the_cycle_and_the_lamp(void)
@@ -223,7 +214,7 @@ static void test_an_emptied_color_leaves_the_cycle_and_the_lamp(void)
     expect_lamp(true, SLOT);
 
     expect_ack(COMMAND(PROTO_CMD_SET_COLOR, SLOT, 0, 0, 0, 0));
-    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST, the_only(PROTO_MSG_STATE)[STATE_SOURCE]);
+    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST, the_only(PROTO_MSG_STATE)->body.state.source);
     expect_lamp(true, LAMP_COLOR_RED);
     press(200); /* alone in the cycle */
     expect_lamp(true, LAMP_COLOR_RED);
@@ -241,9 +232,9 @@ static void test_power_only_touch_lasts_while_the_host_talks(void)
     run(9999);
     TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_STATE));
     run(1);
-    const uint8_t *state = the_only(PROTO_MSG_STATE);
-    TEST_ASSERT_EQUAL_UINT8(TOUCH_MODE_NORMAL, state[STATE_TOUCH_MODE]);
-    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST_SILENCE, state[STATE_SOURCE]);
+    const proto_state_t *state = &the_only(PROTO_MSG_STATE)->body.state;
+    TEST_ASSERT_EQUAL_UINT8(TOUCH_MODE_NORMAL, state->touch_mode);
+    TEST_ASSERT_EQUAL_UINT8(CHANGE_SOURCE_HOST_SILENCE, state->source);
 }
 
 /* Three breaths of 1.5 s. Returns the seq of the command. */
@@ -255,9 +246,9 @@ static uint8_t start_alert(void)
 
 static void expect_alert_done(uint8_t seq, uint8_t reason)
 {
-    const uint8_t *done = the_only(PROTO_MSG_ALERT_DONE);
-    TEST_ASSERT_EQUAL_UINT8(seq, done[1]);
-    TEST_ASSERT_EQUAL_UINT8(reason, done[BODY]);
+    const proto_report_t *done = the_only(PROTO_MSG_ALERT_DONE);
+    TEST_ASSERT_EQUAL_UINT8(seq, done->seq);
+    TEST_ASSERT_EQUAL_UINT8(reason, done->body.alert_done.reason);
 }
 
 static void test_an_alert_breathes_then_ends_by_itself(void)
@@ -308,9 +299,9 @@ static void test_the_host_hears_at_the_resume_of_what_its_sleep_cut(void)
     change_link(USB_LINK_SUSPENDED);
     run(20000);
     change_link(USB_LINK_CONFIGURED);
-    const uint8_t *result = the_only(PROTO_MSG_SELF_TEST_RESULT);
-    TEST_ASSERT_EQUAL_UINT8(seq, result[1]);
-    TEST_ASSERT_EQUAL_HEX8(0, result[BODY] & SELF_TEST_COMPLETED);
+    const proto_report_t *result = the_only(PROTO_MSG_SELF_TEST_RESULT);
+    TEST_ASSERT_EQUAL_UINT8(seq, result->seq);
+    TEST_ASSERT_EQUAL_HEX8(0, result->body.self_test_result.results & SELF_TEST_COMPLETED);
 }
 
 static void test_the_touch_does_nothing_during_an_alert(void)
@@ -374,11 +365,11 @@ static void test_a_self_test_shows_on_a_lamp_turned_off_and_takes_the_touch(void
     TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_SELF_TEST_RESULT));
     press(2500);
 
-    const uint8_t *result = the_only(PROTO_MSG_SELF_TEST_RESULT);
-    TEST_ASSERT_EQUAL_UINT8(seq, result[1]);
+    const proto_report_t *result = the_only(PROTO_MSG_SELF_TEST_RESULT);
+    TEST_ASSERT_EQUAL_UINT8(seq, result->seq);
     TEST_ASSERT_EQUAL_HEX8(SELF_TEST_LIGHT_OK | SELF_TEST_TOUCH_IDLE_OK | SELF_TEST_TOUCH_PRESSED |
                                SELF_TEST_COMPLETED,
-                           result[BODY]);
+                           result->body.self_test_result.results);
     TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_TOUCH));
     expect_lamp(false, LAMP_COLOR_GREEN);
     expect_dark();

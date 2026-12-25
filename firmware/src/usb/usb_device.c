@@ -13,18 +13,14 @@
 #define RX_QUEUE_SIZE 2u
 #define TX_QUEUE_SIZE 4u
 
-typedef struct {
-    uint8_t payload[PROTO_REPORT_SIZE];
-} report_t;
-
 static bool s_started;
 static usb_link_t s_link = USB_LINK_UNCONFIGURED;
 
-static report_t s_rx[RX_QUEUE_SIZE];
+static proto_report_t s_rx[RX_QUEUE_SIZE];
 static size_t s_rx_head;
 static size_t s_rx_count;
 
-static report_t s_tx[TX_QUEUE_SIZE];
+static proto_report_t s_tx[TX_QUEUE_SIZE];
 static size_t s_tx_head;
 static size_t s_tx_count;
 
@@ -43,7 +39,7 @@ static void flush_tx(void)
     if (s_tx_count == 0u || !tud_hid_ready()) {
         return;
     }
-    if (tud_hid_report(PROTO_REPORT_ID_MESSAGE, s_tx[s_tx_head].payload, PROTO_REPORT_SIZE)) {
+    if (tud_hid_report(PROTO_REPORT_ID_MESSAGE, &s_tx[s_tx_head], sizeof s_tx[0])) {
         s_tx_head = (s_tx_head + 1u) % TX_QUEUE_SIZE;
         s_tx_count--;
     }
@@ -96,13 +92,13 @@ usb_link_t usb_device_link(void)
     return s_link;
 }
 
-bool usb_hid_send(const uint8_t payload[PROTO_REPORT_SIZE])
+bool usb_hid_send(const proto_report_t *message)
 {
     if (s_link != USB_LINK_CONFIGURED || s_tx_count == TX_QUEUE_SIZE) {
         return false;
     }
     const size_t tail = (s_tx_head + s_tx_count) % TX_QUEUE_SIZE;
-    memcpy(s_tx[tail].payload, payload, PROTO_REPORT_SIZE);
+    s_tx[tail] = *message;
     s_tx_count++;
     flush_tx();
     return true;
@@ -113,12 +109,12 @@ bool usb_hid_idle(void)
     return s_link == USB_LINK_CONFIGURED && s_tx_count == 0u && tud_hid_ready();
 }
 
-bool usb_hid_receive(uint8_t payload[PROTO_REPORT_SIZE])
+bool usb_hid_receive(proto_report_t *command)
 {
     if (s_rx_count == 0u) {
         return false;
     }
-    memcpy(payload, s_rx[s_rx_head].payload, PROTO_REPORT_SIZE);
+    *command = s_rx[s_rx_head];
     s_rx_head = (s_rx_head + 1u) % RX_QUEUE_SIZE;
     s_rx_count--;
     return true;
@@ -158,9 +154,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
         return;
     }
     const size_t tail = (s_rx_head + s_rx_count) % RX_QUEUE_SIZE;
-    const size_t length = (bufsize < PROTO_REPORT_SIZE) ? bufsize : PROTO_REPORT_SIZE;
-    memset(s_rx[tail].payload, 0, PROTO_REPORT_SIZE);
-    memcpy(s_rx[tail].payload, buffer, length);
+    const size_t length = (bufsize < sizeof s_rx[0]) ? bufsize : sizeof s_rx[0];
+    memset(&s_rx[tail], 0, sizeof s_rx[0]);
+    memcpy(&s_rx[tail], buffer, length);
     s_rx_count++;
 }
 

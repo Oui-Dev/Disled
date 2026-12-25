@@ -36,13 +36,14 @@ typedef struct {
 #define LAMP_FIELD_TOUCH_MODE      0x10u
 #define LAMP_FIELD_ALL             0x1Fu
 
+/* The body of SET_STATE, on the wire as it is (protocol.h). */
 typedef struct {
     uint8_t fields; /* LAMP_FIELD_* bits: which members below apply */
-    bool on;
-    uint8_t color; /* palette slot */
-    brightness_mode_t brightness_mode;
+    uint8_t on;     /* 0 or 1 */
+    uint8_t color;  /* palette slot */
+    uint8_t brightness_mode;
     uint8_t manual_level;
-    touch_mode_t touch_mode;
+    uint8_t touch_mode;
 } lamp_request_t;
 
 /* Power-up state: on, green, automatic brightness, normal touch. */

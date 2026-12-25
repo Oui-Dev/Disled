@@ -4,7 +4,7 @@
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
  * State shared by the application modules (app.c, app_host.c,
- * app_console.c). Nothing outside src/app includes this file.
+ * app_console.c). Outside src/app, only its tests include this file.
  */
 #ifndef DISLED_APP_CONTEXT_H
 #define DISLED_APP_CONTEXT_H

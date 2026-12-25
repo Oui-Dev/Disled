@@ -22,7 +22,7 @@ typedef struct {
     usb_link_t link;
     uint16_t touch_raw; /* one sample a millisecond */
     bool light_sensor_fails;
-    uint8_t command[PROTO_REPORT_SIZE];
+    proto_report_t command;
     bool command_waits;
 
     uint16_t duty[LED_CHANNEL_COUNT];
@@ -33,7 +33,7 @@ typedef struct {
     bool slow_clock;
     bool wakes_on_usb;
     size_t sent_count;
-    uint8_t sent[FAKE_SENT_MAX][PROTO_REPORT_SIZE];
+    proto_report_t sent[FAKE_SENT_MAX];
 } fake_hw_t;
 
 extern fake_hw_t hw;

@@ -188,22 +188,22 @@ bool usb_hid_idle(void)
     return hw.link == USB_LINK_CONFIGURED;
 }
 
-bool usb_hid_send(const uint8_t payload[PROTO_REPORT_SIZE])
+bool usb_hid_send(const proto_report_t *message)
 {
     if (!usb_hid_idle()) {
         return false;
     }
     TEST_ASSERT_LESS_THAN_MESSAGE(FAKE_SENT_MAX, hw.sent_count, "raise FAKE_SENT_MAX");
-    memcpy(hw.sent[hw.sent_count++], payload, PROTO_REPORT_SIZE);
+    hw.sent[hw.sent_count++] = *message;
     return true;
 }
 
-bool usb_hid_receive(uint8_t payload[PROTO_REPORT_SIZE])
+bool usb_hid_receive(proto_report_t *command)
 {
     if (!hw.command_waits) {
         return false;
     }
     hw.command_waits = false;
-    memcpy(payload, hw.command, PROTO_REPORT_SIZE);
+    *command = hw.command;
     return true;
 }
