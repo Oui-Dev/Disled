@@ -86,10 +86,6 @@ bool lamp_state_equal(const lamp_state_t *a, const lamp_state_t *b)
 
 bool lamp_fsm_apply(lamp_state_t *state, const lamp_request_t *request)
 {
-    if (!lamp_request_is_valid(request)) {
-        return false;
-    }
-
     lamp_state_t next = *state;
     if ((request->fields & LAMP_FIELD_POWER) != 0u) {
         next.on = request->on != 0u;

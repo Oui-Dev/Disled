@@ -92,7 +92,7 @@ rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy)
     through(cal, LED_WHITE_X, LED_WHITE_Y, white);
     /* Only the directions count, since the scales cancel out below: the
      * drive to 15 significant bits, |d| <= 32768, a relative resolution of
-     * 2^-15, and the white, above 0 on every channel (led_cal_color_valid),
+     * 2^-15, and the white, above 0 on every channel (led_color_cal_t),
      * to 14, white <= 16384. */
     if (!round_to_bits(d, 15u) || !round_to_bits(white, 14u)) {
         return black;
@@ -172,9 +172,6 @@ uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full)
     const uint32_t step = (uint32_t)cal->light[low + 1u] * TABLE_UNIT - base; /* > 0 */
     /* (lu - base) * 16 < step * 16 < 2^24. */
     const uint32_t sub = ((lu - base) * PWM_DITHER_SUBTICKS + step / 2u) / step; /* 0 to 16 */
-    if (base == 0u && sub == 0u) {
-        return 0; /* nearer to dark than to the first light */
-    }
     if (sub == 0u) {
         /* On a flat stretch, the shortest pulse gives the same light. */
         while (low > 0u && cal->light[low - 1u] == cal->light[low]) {
@@ -182,20 +179,6 @@ uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full)
         }
     }
     return (uint16_t)(low * PWM_DITHER_SUBTICKS + sub);
-}
-
-uint32_t led_cal_light(const led_light_cal_t *cal, uint16_t duty)
-{
-    const uint32_t n = duty / PWM_DITHER_SUBTICKS;
-    const uint32_t f = duty % PWM_DITHER_SUBTICKS;
-    if (n >= N) {
-        /* duty >= 16 N > offset */
-        return (uint32_t)((int32_t)duty - cal->offset) * LU_SUBTICK;
-    }
-    /* The dithering shows f periods of n + 1 ticks in 16: the linear mix. */
-    const uint32_t a = (uint32_t)cal->light[n] * TABLE_UNIT;
-    const uint32_t b = (uint32_t)cal->light[n + 1u] * TABLE_UNIT;
-    return a + ((b - a) * f) / PWM_DITHER_SUBTICKS;
 }
 
 uint16_t led_cal_excess(const led_light_cal_t *cal, uint16_t full)
@@ -236,40 +219,4 @@ uint16_t led_cal_excess(const led_light_cal_t *cal, uint16_t full)
         worst += (N * PWM_DITHER_SUBTICKS * (uint32_t)(-cal->offset) + full - 1u) / full;
     }
     return (uint16_t)worst;
-}
-
-bool led_cal_color_valid(const led_color_cal_t *cal)
-{
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        uint32_t magnitudes = 0;
-        for (size_t j = 0; j < 3u; j++) {
-            magnitudes += magnitude(cal->matrix[i][j]);
-        }
-        if (magnitudes > 32767u) {
-            return false;
-        }
-    }
-    int32_t white[LED_CHANNEL_COUNT];
-    through(cal, LED_WHITE_X, LED_WHITE_Y, white);
-    for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
-        if (white[i] <= 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool led_cal_light_valid(const led_light_cal_t *cal)
-{
-    if (cal->light[0] != 0u || cal->offset < LED_OFFSET_MIN ||
-        cal->offset >= (int32_t)(N * PWM_DITHER_SUBTICKS)) {
-        return false;
-    }
-    for (uint32_t n = 1; n <= N; n++) {
-        if (cal->light[n] < cal->light[n - 1u]) {
-            return false;
-        }
-    }
-    return (int32_t)cal->light[N] ==
-           ((int32_t)(N * PWM_DITHER_SUBTICKS) - cal->offset) * (int32_t)(LU_SUBTICK / TABLE_UNIT);
 }

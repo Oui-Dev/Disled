@@ -9,7 +9,6 @@
 
 #include "alert.h"
 #include "color.h"
-#include "disled_assert.h"
 #include "mul_div.h"
 #include "time_utils.h"
 
@@ -44,13 +43,7 @@ void led_output_init(led_output_t *out, const led_output_config_t *config)
         }
         return;
     }
-    /* full less the lowest offset must fit the 16 bits of mul_div
-     * (led_cal_duty), and the table must end within the period. */
-    const uint32_t full = (uint32_t)config->pwm_period * PWM_DITHER_SUBTICKS;
-    DISLED_ASSERT(full + (uint32_t)(-LED_OFFSET_MIN) <= 0xFFFFu);
-    DISLED_ASSERT(config->pwm_period >= LED_LIGHT_TICKS);
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
-        DISLED_ASSERT(led_cal_light_valid(&config->light[c]));
         out->excess[c] = led_cal_excess(&config->light[c], full_duty(config));
     }
 }

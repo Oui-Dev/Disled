@@ -119,13 +119,10 @@ void touch_detector_consume(touch_detector_t *td);
  * so +50 asks for half the drop and -50 for one and a half times it. 0 keeps
  * the configured thresholds, and the hysteresis keeps its ratio. The
  * proximity and inverted bands and the timings never change. The correction
- * is clamped to the TOUCH_SENSITIVITY_ limits, then brought toward 0 until
- * the release stays half a band above the proximity band, itself just above
- * the idle noise. It applies from the next window, or once the press under
- * way ends, and keeps the baseline. */
+ * applies from the next window, or once the press under way ends, and keeps
+ * the baseline. */
 void touch_detector_set_sensitivity(touch_detector_t *td, int8_t percent);
 
-/* The correction set, after the clamp and the release floor. */
 int8_t touch_detector_sensitivity(const touch_detector_t *td);
 
 /* The press, release and rise thresholds in force. */

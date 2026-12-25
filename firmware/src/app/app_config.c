@@ -5,6 +5,10 @@
  */
 #include "app_config.h"
 
+_Static_assert(APP_LED_CAL_PERIOD *PWM_DITHER_SUBTICKS + (uint32_t)(-LED_OFFSET_MIN) <= 0xFFFFu,
+               "100 % duty less the lowest offset fits the 16 bits of mul_div (led_cal_duty)");
+_Static_assert(APP_LED_CAL_PERIOD >= LED_LIGHT_TICKS, "the light tables end within a period");
+
 #define LUX(x)  ((uint32_t)(x) * 1000u)
 #define MLUX(x) ((uint32_t)(x))
 
@@ -21,8 +25,9 @@
  * quick tap lasts 100 to 160 ms, and the finger may then stay 1 cm above the lid
  * until the next one: in its first 500 ms, a press ends at half of its height.
  * The touch sensitivity setting of the desktop app scales press, release and
- * rise from 50 to 150 %, and never takes the release under 1.5 times the
- * proximity band. test_app_config plays these touches through the settings. */
+ * rise from 50 to 150 %, and the release must never fall under 1.5 times the
+ * proximity band, above the idle noise, so that every press ends. test_app_config
+ * plays these touches through the settings. */
 const tkey_config_t app_tkey_config = {
     .charge_time = 3,
     .discharge_time = 8,

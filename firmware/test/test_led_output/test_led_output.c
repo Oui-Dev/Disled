@@ -72,14 +72,10 @@ void setUp(void)
     };
 }
 
-void tearDown(void)
-{
-}
-
 /* The light in LU that a channel shows at a duty. */
 static uint32_t light_at(size_t channel, uint32_t d)
 {
-    return led_cal_light(&tables[channel], (uint16_t)d);
+    return light_of_duty(&tables[channel], d);
 }
 
 /* The duty that a channel needs for a light, 0 to LED_LIGHT_FULL. */

@@ -263,9 +263,8 @@ _Static_assert(sizeof(proto_alert_t) == 3u, "ALERT body");
 _Static_assert(sizeof(lamp_request_t) == 6u, "SET_STATE body");
 _Static_assert(sizeof(touch_cycle_t) == 10u, "SET_TOUCH_CYCLE and TOUCH_CYCLE bodies");
 
-/* PROTO_OK for a known command with a valid body, the error to answer
- * otherwise. Extra body bytes are ignored, so that newer hosts can extend a
- * command. The application checks that the slots hold a color. */
+/* Extra body bytes are ignored, so that newer hosts can extend a command. On
+ * success, the modules trust the values, though a slot may hold no color. */
 proto_status_t proto_check_command(const proto_report_t *command);
 
 #endif /* DISLED_PROTOCOL_H */

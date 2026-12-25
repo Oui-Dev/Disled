@@ -51,11 +51,6 @@ static uint16_t curve_at(const brightness_config_t *config, int32_t light_q8)
     return curve[config->curve_points - 1u].level_permille;
 }
 
-uint16_t brightness_curve_permille(const brightness_config_t *config, uint32_t lux_milli)
-{
-    return curve_at(config, log2_q8(lux_milli));
-}
-
 void brightness_init(brightness_t *b, const brightness_config_t *config)
 {
     *b = (brightness_t){
@@ -64,24 +59,15 @@ void brightness_init(brightness_t *b, const brightness_config_t *config)
     };
 }
 
-/* Automatic level with the bias applied, 1 to 1000. */
 static uint16_t biased(const brightness_t *b, uint32_t level_permille)
 {
     const uint32_t factor = (uint32_t)(100 + (int32_t)b->bias_percent);
-    uint32_t level = (level_permille * factor + 50u) / 100u;
-    if (level > BRIGHTNESS_PERMILLE_MAX) {
-        level = BRIGHTNESS_PERMILLE_MAX;
-    }
-    return (uint16_t)((level == 0u) ? 1u : level);
+    const uint32_t level = (level_permille * factor + 50u) / 100u;
+    return (uint16_t)((level > BRIGHTNESS_PERMILLE_MAX) ? BRIGHTNESS_PERMILLE_MAX : level);
 }
 
 void brightness_set_auto_bias(brightness_t *b, int8_t bias_percent)
 {
-    if (bias_percent < BRIGHTNESS_BIAS_MIN) {
-        bias_percent = BRIGHTNESS_BIAS_MIN;
-    } else if (bias_percent > BRIGHTNESS_BIAS_MAX) {
-        bias_percent = BRIGHTNESS_BIAS_MAX;
-    }
     b->bias_percent = bias_percent;
 }
 

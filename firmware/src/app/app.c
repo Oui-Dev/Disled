@@ -16,7 +16,6 @@
 #include "bsp/bsp_power.h"
 #include "bsp/bsp_time.h"
 #include "bsp/bsp_watchdog.h"
-#include "disled_assert.h"
 #include "drivers/i2c_bus.h"
 #include "drivers/led_pwm.h"
 #include "drivers/tkey.h"
@@ -440,7 +439,6 @@ void app_init(const fault_record_t *fault)
     /* LED first, dark: from here on only led_output drives it, apart from
      * the calibration commands of the debug console. */
     led_pwm_init(APP_PWM_FREQUENCY_HZ);
-    DISLED_ASSERT(led_cal_color_valid(&app_led_color_cal));
     /* The light tables hold only for the period they were measured at: on
      * the slower clock of a failed crystal, the duty follows the light. */
     output_config = (led_output_config_t){

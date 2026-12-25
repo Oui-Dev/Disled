@@ -35,10 +35,6 @@ void setUp(void)
     now_ms = 1000;
 }
 
-void tearDown(void)
-{
-}
-
 /* The level in automatic mode, where the manual level counts for nothing. */
 static uint16_t auto_level(void)
 {
@@ -54,31 +50,40 @@ static void read_lux(uint32_t lux_milli, int count, uint32_t period_ms)
     }
 }
 
+/* The level of the curve at a light, which the first reading takes at once. */
+static uint16_t curve_level(uint32_t lux_milli)
+{
+    brightness_t first;
+    brightness_init(&first, &config);
+    brightness_update_lux(&first, lux_milli, now_ms);
+    return brightness_level_permille(&first, BRIGHTNESS_MODE_AUTO, BRIGHTNESS_MANUAL_MAX);
+}
+
 static void test_curve_clamps_outside_its_range(void)
 {
-    TEST_ASSERT_EQUAL_UINT16(20, brightness_curve_permille(&config, 0));
-    TEST_ASSERT_EQUAL_UINT16(20, brightness_curve_permille(&config, LUX(1)));
-    TEST_ASSERT_EQUAL_UINT16(1000, brightness_curve_permille(&config, LUX(100000)));
+    TEST_ASSERT_EQUAL_UINT16(20, curve_level(0));
+    TEST_ASSERT_EQUAL_UINT16(20, curve_level(LUX(1)));
+    TEST_ASSERT_EQUAL_UINT16(1000, curve_level(LUX(100000)));
 }
 
 static void test_curve_hits_its_points(void)
 {
-    TEST_ASSERT_EQUAL_UINT16(80, brightness_curve_permille(&config, LUX(10)));
-    TEST_ASSERT_EQUAL_UINT16(300, brightness_curve_permille(&config, LUX(100)));
-    TEST_ASSERT_EQUAL_UINT16(800, brightness_curve_permille(&config, LUX(1000)));
+    TEST_ASSERT_EQUAL_UINT16(80, curve_level(LUX(10)));
+    TEST_ASSERT_EQUAL_UINT16(300, curve_level(LUX(100)));
+    TEST_ASSERT_EQUAL_UINT16(800, curve_level(LUX(1000)));
 }
 
 static void test_curve_interpolates_on_a_log_scale(void)
 {
     /* 31.6 lx is halfway between 10 and 100 lx on a log scale. */
-    TEST_ASSERT_UINT16_WITHIN(15, 190, brightness_curve_permille(&config, 31623u));
+    TEST_ASSERT_UINT16_WITHIN(15, 190, curve_level(31623u));
 }
 
 static void test_curve_is_monotonic(void)
 {
     uint16_t previous = 0;
     for (uint32_t lux_milli = 1; lux_milli < LUX(5000); lux_milli = lux_milli * 11u / 10u + 1u) {
-        const uint16_t level = brightness_curve_permille(&config, lux_milli);
+        const uint16_t level = curve_level(lux_milli);
         TEST_ASSERT_TRUE(level >= previous);
         previous = level;
     }
@@ -136,7 +141,7 @@ static void test_a_second_change_the_same_way_is_followed_at_once(void)
 static void test_small_changes_are_followed_gently(void)
 {
     read_lux(LUX(100), 1, 100); /* 300 per mille */
-    const uint16_t target = brightness_curve_permille(&config, LUX(150));
+    const uint16_t target = curve_level(LUX(150));
     read_lux(LUX(150), 1, 100);
     const uint16_t first = auto_level();
     TEST_ASSERT_TRUE(first > 300);
@@ -209,14 +214,11 @@ static void test_bias_scales_the_automatic_level(void)
     TEST_ASSERT_EQUAL_INT8(-50, brightness_auto_bias(&b));
 }
 
-static void test_bias_is_clamped_and_kept_in_range(void)
+static void test_the_biased_level_stops_at_100_percent(void)
 {
     read_lux(LUX(3000), 1, 100); /* 1000 per mille */
-    brightness_set_auto_bias(&b, 90);
-    TEST_ASSERT_EQUAL_INT8(BRIGHTNESS_BIAS_MAX, brightness_auto_bias(&b));
+    brightness_set_auto_bias(&b, BRIGHTNESS_BIAS_MAX);
     TEST_ASSERT_EQUAL_UINT16(1000, auto_level());
-    brightness_set_auto_bias(&b, -100);
-    TEST_ASSERT_EQUAL_INT8(BRIGHTNESS_BIAS_MIN, brightness_auto_bias(&b));
 }
 
 static void test_bias_does_not_touch_manual_mode(void)
@@ -251,7 +253,7 @@ int main(void)
     RUN_TEST(test_back_to_auto_takes_the_automatic_level);
     RUN_TEST(test_lost_sensor_falls_back);
     RUN_TEST(test_bias_scales_the_automatic_level);
-    RUN_TEST(test_bias_is_clamped_and_kept_in_range);
+    RUN_TEST(test_the_biased_level_stops_at_100_percent);
     RUN_TEST(test_bias_does_not_touch_manual_mode);
     RUN_TEST(test_percent_is_rounded);
     return UNITY_END();

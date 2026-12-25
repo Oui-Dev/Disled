@@ -24,7 +24,7 @@
 #define SELF_TEST_COLOR_STEPS 4u /* red, green, blue, white */
 
 typedef struct {
-    uint16_t color_ms;      /* each color step */
+    uint16_t color_ms;      /* each color step, not 0 */
     uint16_t touch_wait_ms; /* time allowed for the touch */
     /* Perceived brightness of the color steps, per mille. */
     uint16_t color_permille;
