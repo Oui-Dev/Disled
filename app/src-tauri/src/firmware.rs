@@ -477,31 +477,23 @@ fn update(app: &AppHandle, release: &Release) -> Result<(), Stop> {
 fn wait_for_bootloader(app: &AppHandle, flasher: &Wchisp) -> Result<(), Stop> {
     let state = app.state::<FirmwareState>();
     show(app, Flash::WaitingForBootloader);
-    flasher.wait_for_bootloader(|probe, settled| {
-        if state.cancel.load(Ordering::SeqCst) {
-            return Err(Stop::Cancelled);
-        }
-        if let Some(flash) = probe.and_then(|probe| flash_of(probe, settled)) {
-            show(app, flash);
-        }
-        Ok(())
-    })?;
-    Ok(())
+    let chip = flasher.wait_for_bootloader(
+        || state.cancel.load(Ordering::SeqCst),
+        |probe| show(app, flash_of(probe)),
+    )?;
+    chip.map(|_| ()).ok_or(Stop::Cancelled)
 }
 
 /// What the update windows show of a probe that did not find the lamp's
-/// bootloader, once it counts.
-fn flash_of(probe: &Probe, settled: bool) -> Option<Flash> {
-    if !settled {
-        return None;
-    }
-    Some(match probe {
+/// bootloader.
+fn flash_of(probe: &Probe) -> Flash {
+    match probe {
         Probe::Nothing => Flash::WaitingForBootloader,
         Probe::Ready(chip) => Flash::OtherChip { chip: chip.clone() },
         Probe::Several => Flash::SeveralBootloaders,
         Probe::DriverMissing => Flash::DriverMissing,
         Probe::NoPermission => Flash::NoPermission,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -622,21 +614,6 @@ mod tests {
         assert_eq!(
             next_page(r#"<https://example.com/releases?page=2>; rel="next""#),
             None
-        );
-    }
-
-    #[test]
-    fn a_probe_shows_once_it_counts() {
-        assert_eq!(flash_of(&Probe::DriverMissing, false), None);
-        assert_eq!(
-            flash_of(&Probe::DriverMissing, true),
-            Some(Flash::DriverMissing)
-        );
-        assert_eq!(
-            flash_of(&Probe::Ready("CH32V003".into()), true),
-            Some(Flash::OtherChip {
-                chip: "CH32V003".into()
-            })
         );
     }
 
