@@ -11,8 +11,10 @@ works. This page is for working on it.
 
 You need Node.js 26 and npm 11, and Rust through `rustup`, at the pinned
 versions ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)), plus the
-Visual Studio Build Tools with the C++ workload on Windows, or the Xcode
-command line tools on macOS.
+Visual Studio Build Tools with the C++ workload on Windows, the Xcode
+command line tools on macOS, or these packages on Debian and Ubuntu:
+`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+libudev-dev`.
 
 ```sh
 npm install
