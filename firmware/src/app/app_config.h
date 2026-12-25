@@ -9,7 +9,6 @@
 #ifndef DISLED_APP_CONFIG_H
 #define DISLED_APP_CONFIG_H
 
-#include "auto_off.h"
 #include "brightness.h"
 #include "color.h"
 #include "drivers/tkey.h"
@@ -34,9 +33,8 @@
  * board (note N4 in hardware/README.md). */
 #define APP_LED_FLOOR_PERMILLE 30u
 
-/* Light sensor: the task polls, and reads once per integration
- * (drivers/veml7700.h). */
-#define APP_ALS_PERIOD_MS      100u
+/* Light sensor, read once per integration (drivers/veml7700.h). */
+#define APP_ALS_ERROR_DELAY_MS 100u  /* after a failed reading, before the next */
 #define APP_ALS_MAX_ERRORS     5u    /* consecutive failures before giving up */
 #define APP_ALS_RETRY_MS       5000u /* then retry the sensor this often */
 #define APP_ALS_FIRST_RETRY_MS 200u  /* sooner at start-up, in case it was still booting */
@@ -64,6 +62,13 @@
 #define APP_ALERT_DEFAULT_COUNT     3u
 #define APP_ALERT_DEFAULT_PERIOD_MS 1500u
 
+/* Auto-off after 2 h without a host or a touch: a color set on the lid lasts
+ * through a long meeting, and a lamp left on a monitor whose laptop went
+ * home goes dark early in the evening. The warning is the breath of the
+ * app's alerts, ten times over: 15 s to notice it and touch the lid. */
+#define APP_AUTO_OFF_WAIT_MS (2u * 60u * 60u * 1000u)
+#define APP_AUTO_OFF_BREATHS 10u
+
 /* Power-only touch falls back to normal after this long without a command.
  * In that mode, the app sends a SET_STATE of the touch mode alone every 3 s. */
 #define APP_HOST_SILENCE_MS 10000u
@@ -83,6 +88,5 @@ extern const led_light_cal_t app_led_light_cal[LED_CHANNEL_COUNT];
  * calibration, which GAMUT tells the host. */
 extern const xy16_t app_led_gamut[LED_CHANNEL_COUNT];
 extern const self_test_config_t app_self_test_config;
-extern const auto_off_config_t app_auto_off_config;
 
 #endif /* DISLED_APP_CONFIG_H */

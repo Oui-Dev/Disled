@@ -153,20 +153,16 @@ static void cmd_alert(int argc, char **argv)
 }
 
 /* Tests the auto-off without waiting 2 h. The wait starts once the host,
- * the console with it, has left. A minute at least, longer than any alert
- * of a host that leaves (task_output()). */
+ * the console with it, has left. */
 static void cmd_autooff(int argc, char **argv)
 {
-    static auto_off_config_t config; /* auto_off keeps a pointer to it */
-    const uint32_t max_s = app_auto_off_config.idle_ms / 1000u;
+    const uint32_t max_s = APP_AUTO_OFF_WAIT_MS / 1000u;
     uint32_t seconds = 0;
-    if (argc != 2 || !parse_u32(argv[1], &seconds) || seconds < 60u || seconds > max_s) {
-        console_printf("usage: autooff <60-%lu s>\r\n", (unsigned long)max_s);
+    if (argc != 2 || !parse_u32(argv[1], &seconds) || seconds == 0u || seconds > max_s) {
+        console_printf("usage: autooff <1-%lu s>\r\n", (unsigned long)max_s);
         return;
     }
-    config = app_auto_off_config;
-    config.idle_ms = seconds * 1000u;
-    auto_off_init(&app.auto_off, &config, bsp_time_ms());
+    app_set_auto_off(seconds * 1000u);
     console_printf("ok\r\n");
 }
 
@@ -353,6 +349,16 @@ void app_console_task(uint32_t now_ms)
         (unsigned long)(lux / 1000u), (unsigned long)(lux % 1000u), (unsigned)app.als.count,
         (unsigned)app_level_permille(), (unsigned long)(estimate / 10u),
         (unsigned long)(estimate % 10u));
+}
+
+void app_console_log_press(touch_event_t event)
+{
+    /* "I", for info: tools/touch_replay looks for "] I touch:". */
+    const uint32_t now_ms = bsp_time_ms();
+    console_printf("[%6lu.%03lu] I touch: %s press, lamp %s, color %u\r\n",
+                   (unsigned long)(now_ms / 1000u), (unsigned long)(now_ms % 1000u),
+                   event == TOUCH_EVENT_SHORT_PRESS ? "short" : "long", app.lamp.on ? "on" : "off",
+                   (unsigned)app.lamp.color);
 }
 
 #endif

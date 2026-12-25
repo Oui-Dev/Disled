@@ -42,10 +42,6 @@ bool alert_running(const alert_t *alert);
  * alert stops by itself: it then returns true, once. */
 bool alert_update(alert_t *alert, uint32_t now_ms, uint16_t *amplitude);
 
-/* One breath of `period_ms`, at `elapsed_ms` (modulo the period): a smoothstep
- * up to ALERT_AMPLITUDE_MAX at mid-period and back down, flat at both ends. */
-uint16_t alert_breath(uint32_t elapsed_ms, uint16_t period_ms);
-
 /* Perceived level (per mille) at a breath amplitude. The swing of
  * `depth_permille` goes up from a level with that much room above it, and
  * down otherwise. */

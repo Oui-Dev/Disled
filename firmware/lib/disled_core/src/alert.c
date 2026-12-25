@@ -39,7 +39,7 @@ bool alert_running(const alert_t *alert)
     return alert->running;
 }
 
-uint16_t alert_breath(uint32_t elapsed_ms, uint16_t period_ms)
+static uint16_t breath_at(uint32_t elapsed_ms, uint16_t period_ms)
 {
     const uint32_t phase = elapsed_ms % period_ms;
     /* Triangle: 0 at both ends of the breath, the maximum at mid-period. */
@@ -63,7 +63,7 @@ bool alert_update(alert_t *alert, uint32_t now_ms, uint16_t *amplitude)
         alert->running = false;
         return true;
     }
-    *amplitude = alert_breath(elapsed, alert->period_ms);
+    *amplitude = breath_at(elapsed, alert->period_ms);
     return false;
 }
 
