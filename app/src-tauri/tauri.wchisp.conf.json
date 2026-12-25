@@ -4,7 +4,8 @@
     "externalBin": ["binaries/wchisp"],
     "resources": {
       "third-party/wchisp/LICENSE": "third-party/wchisp/LICENSE",
-      "third-party/wchisp/README.md": "third-party/wchisp/README.md"
+      "third-party/wchisp/README.md": "third-party/wchisp/README.md",
+      "third-party/wchisp/VERSION": "third-party/wchisp/VERSION"
     }
   }
 }

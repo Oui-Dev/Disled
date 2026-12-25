@@ -27,12 +27,14 @@ configuration folder of the installed app, since both have the same
 identifier: the same settings, colors and plugins
 ([docs/plugins](../docs/plugins/README.md#where-plugins-live)).
 
-To try a lamp update from `tauri dev`, install wchisp on the PATH
-(`cargo install wchisp@0.3.0 --locked`). The app offers only published
-firmware signed with the update key, but a debug build also takes a local
-file, unsigned. Start it with `DISLED_FIRMWARE_HEX` set to the path of a
-`disled-fw-X.Y.Z.hex`, whose name gives the version, then use **Check for
-updates** in the settings. Release builds ignore that variable.
+To try a lamp update from `tauri dev`, install on the PATH the
+[version of wchisp](src-tauri/third-party/wchisp/VERSION) that the app
+ships ([production.md](../docs/production.md#before-a-batch) gives the
+command). The app offers only published firmware signed with the update key,
+but a debug build also takes a local file, unsigned. Start it with
+`DISLED_FIRMWARE_HEX` set to the path of a `disled-fw-X.Y.Z.hex`, whose
+name gives the version, then use **Check for updates** in the settings.
+Release builds ignore that variable.
 
 ## The udev rule on Linux
 

@@ -176,17 +176,19 @@ release:
 - the `firmware` job signs the release build with the same update key, the
   version included in the signature (`tauri signer sign --app-version`),
   and the app refuses any other file;
-- each `app` job builds wchisp (`WCHISP_VERSION` at the top of the
-  workflow) and bundles it with `src-tauri/tauri.wchisp.conf.json`, with
-  its license and notice (`src-tauri/third-party/wchisp`);
+- each `app` job builds wchisp, at the version in
+  `app/src-tauri/third-party/wchisp/VERSION`, and bundles it with
+  `src-tauri/tauri.wchisp.conf.json`, with its license and notice
+  (`src-tauri/third-party/wchisp`);
 - `app-publish` attaches the crates.io package of that wchisp, checked
   against the crates.io index, and the notice. wchisp is GPL-2.0, so its
   source goes with the installers.
 
 A local installer with wchisp needs the binary first, named after the
-target. Install it with `cargo install wchisp@0.3.0 --locked`, copy it to
-`app/src-tauri/binaries/wchisp-<target triple>` (`.exe` on Windows), then
-run `npm run tauri build -- --config src-tauri/tauri.wchisp.conf.json`.
+target. Install it ([production.md](production.md#before-a-batch) gives the
+command), copy it to `app/src-tauri/binaries/wchisp-<target triple>`
+(`.exe` on Windows), then run
+`npm run tauri build -- --config src-tauri/tauri.wchisp.conf.json`.
 
 The app lists every signed release of the firmware major that it drives,
 newest first. So a firmware release stays installable from the app as long

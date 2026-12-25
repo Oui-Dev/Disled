@@ -10,8 +10,13 @@ board takes about 30 seconds.
 - **The repository and Rust**, through `rustup` at the pinned version
   ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)), to build the
   tool.
-- **wchisp.** `cargo install wchisp@0.3.0 --locked` puts it on the PATH.
-  `--wchisp` gives another one.
+- **wchisp**, at the version that the app ships. From the root of the
+  repository, this puts it on the PATH; `--wchisp` gives another one.
+
+  ```sh
+  cargo install "wchisp@$(cat app/src-tauri/third-party/wchisp/VERSION)" --locked
+  ```
+
 - **Bootloader access**, once per computer. On Windows, install the WinUSB
   driver with Zadig
   ([flashing.md](flashing.md#first-time-on-windows-install-the-winusb-driver)).
