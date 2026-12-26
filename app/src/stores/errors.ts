@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 // The last thing that failed, shown until something the user asked for
-// succeeds, the lamp comes back, or the user closes it. The window words
-// the cause; the failure's own message stays as it came.
+// succeeds, the lamp comes back, or the user closes it or the popup. The
+// window words the cause; the failure's own message stays as it came.
 
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
@@ -24,7 +24,7 @@ export const useErrorStore = defineStore('errors', () => {
     last.value = error;
   }
 
-  /** Reports a backend command or a clipboard write that failed. */
+  /** For what nobody caught (main.ts). */
   function reportFailure(error: unknown): void {
     report({ kind: 'backend', detail: String(error) });
   }
@@ -33,20 +33,11 @@ export const useErrorStore = defineStore('errors', () => {
     last.value = null;
   }
 
-  /**
-   * Waits for something the user asked for: a failure becomes the last
-   * error, a success clears it. Resolves to the result, undefined after a
-   * failure.
-   */
-  async function attempt<T>(action: Promise<T>): Promise<T | undefined> {
-    try {
-      const result = await action;
-      clear();
-      return result;
-    } catch (error) {
-      reportFailure(error);
-      return undefined;
-    }
+  /** Waits for something the user asked for: a success clears the last error, a failure goes up. */
+  async function attempt<T>(action: Promise<T>): Promise<T> {
+    const result = await action;
+    clear();
+    return result;
   }
 
   return { last, report, reportFailure, clear, attempt };

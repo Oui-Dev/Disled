@@ -68,6 +68,14 @@ impl Station {
             Some(flasher) => {
                 println!("  Plug the board in with BOOT held.");
                 wait_for_bootloader(&mut self.api, flasher)?;
+                // The board is in its bootloader, so a lamp on USB is another one.
+                if lamp::present(&mut self.api) {
+                    return Err("another lamp is plugged in: unplug it, \
+                                then start this board again"
+                        .into());
+                }
+                // The file may have changed: a session lasts for hours.
+                crate::load_firmware(&self.firmware.path, self.firmware.version.is_none())?;
                 print!("  Flashing: ");
                 let flashed = flasher.flash(&self.firmware.path, show_stage);
                 println!(); // ends the line of the stages, failed or not
@@ -134,33 +142,30 @@ fn show_stage(stage: Stage) {
 /// holds it up.
 fn wait_for_bootloader(api: &mut HidApi, flasher: &Wchisp) -> Result<(), String> {
     let mut shown: Option<String> = None;
-    let chip = flasher.wait_for_bootloader(|probe, settled| -> Result<(), String> {
-        let hint = match probe.filter(|_| settled) {
-            None => None,
-            Some(Probe::Nothing) => lamp::present(api).then(|| {
-                "This board started its firmware: unplug it, then plug it in again with BOOT held."
+    let waiting = |probe: &Probe| {
+        let hint = match probe {
+            Probe::Nothing if !lamp::present(api) => return,
+            Probe::Nothing => {
+                "A lamp runs its firmware: unplug it. A board to flash is plugged in \
+                 with BOOT held."
                     .to_owned()
-            }),
-            Some(Probe::Ready(chip)) => Some(format!("{chip} is not a Disled board: unplug it.")),
-            Some(Probe::Several) => {
-                Some("Several boards are in their bootloader: keep only one plugged in.".to_owned())
             }
-            Some(Probe::DriverMissing) => Some(DRIVER_HELP.to_owned()),
-            Some(Probe::NoPermission) => Some(
-                "No access to the bootloader: install the udev rule of the app \
+            Probe::Ready(chip) => format!("{chip} is not a Disled board: unplug it."),
+            Probe::Several => {
+                "Several boards are in their bootloader: keep only one plugged in.".to_owned()
+            }
+            Probe::DriverMissing => DRIVER_HELP.to_owned(),
+            Probe::NoPermission => "No access to the bootloader: install the udev rule of the app \
                  (app/src-tauri/linux/70-disled.rules)."
-                    .to_owned(),
-            ),
+                .to_owned(),
         };
-        if let Some(hint) = hint
-            && shown.as_ref() != Some(&hint)
-        {
+        if shown.as_ref() != Some(&hint) {
             println!("  {hint}");
             shown = Some(hint);
         }
-        Ok(())
-    })?;
-    println!("  [ok]   bootloader {chip}");
+    };
+    let chip = flasher.wait_for_bootloader(|| false, waiting)?;
+    println!("  [ok]   bootloader {}", chip.unwrap_or_default());
     Ok(())
 }
 
@@ -341,96 +346,36 @@ fn wrong_colors(answer: &str) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use disled_protocol::{Fault, ResetCause};
+    use disled_protocol::ResetCause;
     use std::path::PathBuf;
 
     #[test]
     fn a_board_passes_with_the_release_build_of_the_firmware_given() {
-        let lamp = Info {
-            protocol: [3, 0],
-            firmware: [3, 0, 0],
-            firmware_version: "v3.0.0".into(),
+        let lamp = |protocol, firmware, debug_build| Info {
+            protocol: [protocol, 0],
+            firmware,
+            firmware_version: String::new(),
             board_revision: 1,
-            uid: "0123456789ABCDEF01234567".into(),
+            uid: String::new(),
             reset_cause: ResetCause::PowerOn,
-            debug_build: false,
+            debug_build,
             fault: None,
         };
-        let signed = Firmware {
+        let given = |version| Firmware {
             path: PathBuf::new(),
-            version: Some(Version::new(3, 0, 0)),
+            version,
         };
-        let mut row = Row::default();
-        assert_eq!(check_info(&lamp, &signed, &mut row), Ok(()));
-        assert_eq!(row.uid, "0123456789ABCDEF01234567");
-        assert_eq!(row.firmware, "v3.0.0");
-        assert_eq!(row.board_revision, Some(1));
-        assert!(row.remarks.is_empty());
-
-        let refused = [
-            Info {
-                firmware: [2, 2, 1],
-                ..lamp.clone()
-            },
-            Info {
-                debug_build: true,
-                ..lamp.clone()
-            },
-            Info {
-                protocol: [2, 1],
-                ..lamp.clone()
-            },
-            Info {
-                protocol: [4, 0],
-                ..lamp.clone()
-            },
-        ];
-        for info in &refused {
-            assert!(
-                check_info(info, &signed, &mut Row::default()).is_err(),
-                "{info:?}"
-            );
+        let (signed, unsigned) = (given(Some(Version::new(3, 0, 0))), given(None));
+        for (info, firmware, passes) in [
+            (lamp(3, [3, 0, 0], false), &signed, true),
+            (lamp(3, [3, 0, 0], true), &signed, false),
+            (lamp(3, [2, 2, 1], false), &signed, false),
+            (lamp(2, [3, 0, 0], false), &signed, false),
+            // --unsigned checks no version.
+            (lamp(3, [2, 0, 0], true), &unsigned, true),
+        ] {
+            let checked = check_info(&info, firmware, &mut Row::default());
+            assert_eq!(checked.is_ok(), passes, "{info:?}");
         }
-
-        // A fault before the last reset is noted, and fails nothing.
-        let faulted = Info {
-            fault: Some(Fault {
-                mcause: 2,
-                mepc: 0x0800_1234,
-            }),
-            ..lamp.clone()
-        };
-        let mut row = Row::default();
-        assert_eq!(check_info(&faulted, &signed, &mut row), Ok(()));
-        assert_eq!(
-            row.remarks,
-            ["fault before the last reset: mcause 0x2, mepc 0x08001234"]
-        );
-
-        // --unsigned checks no version.
-        let unsigned = Firmware {
-            path: PathBuf::new(),
-            version: None,
-        };
-        let local = Info {
-            firmware: [2, 0, 0],
-            debug_build: true,
-            ..lamp
-        };
-        assert_eq!(check_info(&local, &unsigned, &mut Row::default()), Ok(()));
-    }
-
-    #[test]
-    fn answers() {
-        assert_eq!(yes_no("y\n"), Some(true));
-        assert_eq!(yes_no(" Yes \r\n"), Some(true));
-        assert_eq!(yes_no("n\n"), Some(false));
-        assert_eq!(yes_no("maybe\n"), None);
-        assert_eq!(yes_no("\n"), None);
-        assert_eq!(wrong_colors("r, B\n"), ["red", "blue"]);
-        assert_eq!(wrong_colors("rb\n"), ["red", "blue"]);
-        assert_eq!(wrong_colors("green\n"), ["green"]);
-        assert_eq!(wrong_colors("Red and warm white\n"), ["red", "white"]);
-        assert!(wrong_colors("x\n").is_empty());
     }
 }

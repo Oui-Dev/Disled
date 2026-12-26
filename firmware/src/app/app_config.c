@@ -21,8 +21,9 @@
  * quick tap lasts 100 to 160 ms, and the finger may then stay 1 cm above the lid
  * until the next one: in its first 500 ms, a press ends at half of its height.
  * The touch sensitivity setting of the desktop app scales press, release and
- * rise from 50 to 150 %, and never takes the release under 1.5 times the
- * proximity band. test_app_config plays these touches through the settings. */
+ * rise from 50 to 150 %, and the release must never fall under 1.5 times the
+ * proximity band, above the idle noise, so that every press ends. test_app_config
+ * plays these touches through the settings. */
 const tkey_config_t app_tkey_config = {
     .charge_time = 3,
     .discharge_time = 8,
@@ -48,7 +49,7 @@ const touch_config_t app_touch_config = {
 /* Ambient light to brightness, tuned by eye. The lux are those the sensor
  * reads behind its window in the side wall, a small fraction of the light of
  * the room: a dim room reads under 0.01 lx there. The floor of 1.5 % is the
- * level chosen for the night. */
+ * level chosen for the night. Under 0.9 %, a bias of -50 % makes STATE say 0 %. */
 /* clang-format off */
 static const brightness_point_t app_brightness_curve[] = {
     { MLUX(100),   15 },
@@ -60,18 +61,16 @@ static const brightness_point_t app_brightness_curve[] = {
 };
 /* clang-format on */
 
-/* The lamp follows a light switched on or off in about 1.5 s: 0.4 s to
- * confirm the change, then a time constant of 0.25 s. */
+/* One step per reading, every 0.4 s: the lamp follows a light switched on or
+ * off in about 1.5 s, the second reading confirming the change. */
 const brightness_config_t app_brightness_config = {
     .curve = app_brightness_curve,
     .curve_points = sizeof app_brightness_curve / sizeof app_brightness_curve[0],
-    .tick_ms = 100,    /* four filter steps per reading of the sensor */
-    .slow_divisor = 8, /* small changes: time constant about 0.75 s */
-    .fast_divisor = 3, /* large ones: about 0.25 s */
-    .large_q8 = 256,   /* large: a factor of 2 */
-    .confirm_ms = 400, /* a hand or a shadow passes faster */
-    .settled_q8 = 32,  /* the fast filter ends within 9 % of the light */
-    .hold_q8 = 8,      /* about 2 %: the sensor noise never moves the lamp */
+    .slow_percent = 41, /* small changes: time constant about 0.75 s */
+    .fast_percent = 80, /* large ones: about 0.25 s */
+    .large_q8 = 256,    /* large: a factor of 2 */
+    .settled_q8 = 32,   /* the fast filter ends within 9 % of the light */
+    .hold_q8 = 8,       /* about 2 %: the sensor noise never moves the lamp */
     .fallback_permille = 500,
 };
 
@@ -83,10 +82,10 @@ const brightness_config_t app_brightness_config = {
  * kept so, and orange mixes them; their app swatches are sRGB colors near
  * them (#00F57A, #FF6F00, #FF001C), the green a little less bluish than the
  * LED, so that it looks as saturated as the others. The warm white is
- * 2700 K (#FFAD59) through the color calibration below, which the native
- * suite test_app_config checks, with the tables of this file. */
+ * 2700 K (#FFAD59) through the color calibration below. test_app_config
+ * checks each drive against its chromaticity, and the tables of this file. */
 /* clang-format off */
-const palette_builtin_t app_builtin_colors[LAMP_COLOR_COUNT] = {
+const palette_color_t app_builtin_colors[LAMP_COLOR_COUNT] = {
     /* the green LED alone */
     [LAMP_COLOR_GREEN] = { .drive = {     0, 65535,     0 }, .xy = {  9748, 46140 } },
     /* red and green LEDs */
@@ -197,6 +196,13 @@ const power_config_t app_power_config = {
     .configured_cap_ma = 125,
 };
 
+const led_output_config_t app_led_output_config = {
+    .power = &app_power_config,
+    .light = app_led_light_cal,
+    .fade_ms = APP_LED_FADE_MS,
+    .alert_depth_permille = APP_ALERT_DEPTH_PERMILLE,
+};
+
 /* Self-test: colors at 50 % and the blue glow at 20 % of perceived
  * brightness. The white step is the warm white, since equal channels look
  * violet. The idle TouchKey reading is about 2100 counts, and 4095 when
@@ -209,14 +215,4 @@ const self_test_config_t app_self_test_config = {
     .wait_permille = 200,
     .touch_idle_min = 1000,
     .touch_idle_max = 3800,
-};
-
-/* Auto-off after 2 h without a host or a touch: a color set on the lid lasts
- * through a long meeting, and a lamp left on a monitor whose laptop went
- * home goes dark early in the evening. The warning is the breath of the
- * app's alerts, ten times over: 15 s to notice it and touch the lid. */
-const auto_off_config_t app_auto_off_config = {
-    .idle_ms = 2u * 60u * 60u * 1000u,
-    .warning_period_ms = APP_ALERT_DEFAULT_PERIOD_MS,
-    .warning_breaths = 10,
 };

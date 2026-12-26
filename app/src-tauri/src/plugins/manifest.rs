@@ -1,58 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-//! The manifest of a plugin, `plugin.json`, in version 2 of the plugin API:
+//! The manifest of a plugin, `plugin.json`, in version 3 of the plugin API:
 //! who made it, what it can do, its states and their colors, how it talks
 //! to Disled, and its installation note. Unknown fields are ignored, so that
-//! version 2 reads richer manifests. A manifest that breaks a rule leaves
+//! version 3 reads richer manifests. A manifest that breaks a rule leaves
 //! the plugin unreadable, for one reason.
 
+use std::fmt;
 use std::io::ErrorKind;
+use std::marker::PhantomData;
+use std::ops::Deref;
 use std::path::Path;
 use std::time::Duration;
 
+#[cfg(test)]
+use schemars::JsonSchema;
 use semver::Version;
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::de::value::{SeqAccessDeserializer, StrDeserializer};
+use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+#[cfg(test)]
+use serde_json::Number;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-use super::rules::{self, Rule};
+use super::process::Notification;
+use super::scan;
 use crate::colors::LampColor;
 use disled_protocol::Xy;
 
 pub const FILE: &str = "plugin.json";
-/// The version of the plugin API that this app reads, the only one: a
-/// plugin of version 1 needs an update.
-pub const API: u64 = 2;
-
-/// The icons a plugin may name. The windows bundle exactly these, since the
-/// app never loads anything from the Internet.
-const ICONS: [&str; 14] = [
-    "terminal",
-    "timer",
-    "bot",
-    "code",
-    "git-branch",
-    "calendar",
-    "bell",
-    "mail",
-    "message-square",
-    "music",
-    "headphones",
-    "coffee",
-    "zap",
-    "puzzle",
-];
-pub(super) const DEFAULT_ICON: &str = "puzzle";
+/// The only version of the plugin API that this app reads.
+pub const API: u64 = 3;
 
 const MAX_STATES: usize = 8;
-const MAX_DESCRIPTION: usize = 300;
-const MAX_LABEL: usize = 40;
-const MAX_PARAGRAPH: usize = 500;
 const MAX_BLOCK: usize = 16 * 1024;
-const MAX_TTL_S: u64 = 86_400;
 
-/// Why a plugin cannot be read: in its details, and under the header of
-/// the integrations window after a refused import.
+/// Why a plugin cannot be read: in its details, and after a refused import.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -61,86 +46,197 @@ pub enum Reason {
     Missing,
     /// A file of the plugin, or of its zip file, cannot be read or written.
     Io,
-    /// Not JSON, from that line on.
-    Json { line: usize },
-    /// A field that the manifest must have.
-    Field { field: String },
-    /// A field that breaks its rule.
-    Invalid { field: String },
-    /// A version of the plugin API that this app does not read, earlier or
-    /// later.
-    Api { api: u64 },
+    /// The manifest breaks a rule. In English, with its place in the file.
+    Manifest { detail: String },
+    /// Made for an earlier version of the plugin API than this app reads.
+    Earlier { name: Option<String> },
+    /// Made for a later one.
+    Later { name: Option<String> },
     /// The id differs from the name of the folder.
     Id,
     /// A symbolic link, which could lead out of the folder.
     Link { path: String },
     /// Too many files, or too large.
     Size,
-    /// A path of a zip file that leads out of the folder.
-    Path { path: String },
 }
 
-fn missing(field: &str) -> Reason {
-    Reason::Field {
-        field: field.into(),
+impl Reason {
+    /// Made for an earlier API: the plugin waits for its update.
+    pub fn is_outdated(&self) -> bool {
+        matches!(self, Self::Earlier { .. })
     }
 }
 
-fn invalid(field: &str) -> Reason {
-    Reason::Invalid {
-        field: field.into(),
+/// A text of 1 to `MAX` characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Text<const MAX: usize>(String);
+
+impl<const MAX: usize> TryFrom<String> for Text<MAX> {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        match text.chars().count() {
+            0 => Err("an empty text".into()),
+            count if count > MAX => Err(format!("a text of {count} characters, past {MAX}")),
+            _ => Ok(Self(text)),
+        }
     }
 }
 
-/// A text in the languages of the app, or one for every language.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl<const MAX: usize> Deref for Text<MAX> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "u32")]
+pub struct Within<const MIN: u32, const MAX: u32>(u32);
+
+impl<const MIN: u32, const MAX: u32> TryFrom<u32> for Within<MIN, MAX> {
+    type Error = String;
+
+    fn try_from(number: u32) -> Result<Self, String> {
+        if (MIN..=MAX).contains(&number) {
+            Ok(Self(number))
+        } else {
+            Err(format!("{number} is not from {MIN} to {MAX}"))
+        }
+    }
+}
+
+/// The id of a plugin or of a state: a lowercase letter or digit, then up to
+/// 31 of them or dashes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(try_from = "String")]
+#[cfg_attr(test, schemars(extend("pattern" = "^[a-z0-9][a-z0-9-]{0,31}$")))]
+pub struct Id(String);
+
+impl TryFrom<String> for Id {
+    type Error = String;
+
+    fn try_from(id: String) -> Result<Self, String> {
+        if valid_id(&id) {
+            Ok(Self(id))
+        } else {
+            Err(format!("`{id}` is not an id"))
+        }
+    }
+}
+
+impl Deref for Id {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+pub fn valid_id(id: &str) -> bool {
+    id.len() <= 32
+        && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Localized<T> {
-    /// By language, an empty language for the text of every language.
-    texts: Vec<(String, T)>,
+    /// By language, an empty language for the value of every language.
+    values: Vec<(String, T)>,
 }
 
 impl<T> Localized<T> {
-    /// The text in `language`, else in English, else in French, else the
-    /// first one.
+    /// In `language`, else in English, else in French, else the first one.
     pub fn get(&self, language: &str) -> &T {
         [language, "en", "fr"]
             .iter()
-            .find_map(|wanted| {
-                self.texts
-                    .iter()
-                    .find(|(lang, _)| lang == wanted)
-                    .map(|(_, text)| text)
-            })
-            .unwrap_or(&self.texts[0].1)
+            .find_map(|wanted| self.values.iter().find(|(known, _)| known == wanted))
+            .map_or(&self.values[0].1, |(_, value)| value)
     }
 }
 
-/// A localized value: one for all, or an object by language.
-fn localized<T>(
-    value: Option<&Value>,
-    field: &str,
-    read: impl Fn(&Value) -> Option<T>,
-) -> Result<Localized<T>, Reason> {
-    let value = value.ok_or_else(|| missing(field))?;
-    let texts = match value {
-        Value::Object(languages) => languages
-            .iter()
-            .map(|(lang, text)| read(text).map(|text| (lang.clone(), text)))
-            .collect::<Option<Vec<_>>>(),
-        one => read(one).map(|text| vec![(String::new(), text)]),
-    };
-    match texts {
-        Some(texts) if !texts.is_empty() => Ok(Localized { texts }),
-        _ => Err(invalid(field)),
+/// By hand, since an untagged enum loses the reason of a refusal.
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Localized<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Values<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Values<T> {
+            type Value = Vec<(String, T)>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a value for every language, or an object by language")
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<Self::Value, E> {
+                let value = T::deserialize(StrDeserializer::new(text))?;
+                Ok(vec![(String::new(), value)])
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, list: A) -> Result<Self::Value, A::Error> {
+                let value = T::deserialize(SeqAccessDeserializer::new(list))?;
+                Ok(vec![(String::new(), value)])
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(value) = map.next_entry()? {
+                    values.push(value);
+                }
+                if values.is_empty() {
+                    return Err(A::Error::custom("no language"));
+                }
+                Ok(values)
+            }
+        }
+
+        let values = deserializer.deserialize_any(Values(PhantomData))?;
+        Ok(Self { values })
     }
 }
 
-/// A text of 1 to `max` characters.
-fn text(value: &Value, max: usize) -> Option<String> {
-    let text = value.as_str()?;
-    (1..=max)
-        .contains(&text.chars().count())
-        .then(|| text.to_owned())
+/// The icon of a plugin, puzzle when there is none.
+// The windows bundle exactly these: they load nothing from the Internet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS, JsonSchema), ts(export))]
+#[serde(rename_all = "kebab-case")]
+pub enum Icon {
+    Terminal,
+    Timer,
+    Bot,
+    Code,
+    GitBranch,
+    Calendar,
+    Bell,
+    Mail,
+    MessageSquare,
+    Music,
+    Headphones,
+    Coffee,
+    Zap,
+    #[default]
+    #[serde(other)]
+    Puzzle,
+}
+
+/// What a plugin asks for beyond what its other fields say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    /// Show an alert on the lamp.
+    Alert,
+    /// Read the state of the lamp and its presses, on the input of its
+    /// program.
+    Lamp,
+    /// One that this app does not know, and never grants.
+    #[serde(other)]
+    #[cfg_attr(test, schemars(skip))]
+    Unknown,
 }
 
 /// What a plugin can do, from its manifest only.
@@ -158,35 +254,168 @@ pub struct Capabilities {
     pub lamp: bool,
 }
 
-/// A state the plugin announces, and its color unless the user picks another.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A state of the plugin, and its color unless the user picks another.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
 pub struct State {
-    pub id: String,
-    pub label: Localized<String>,
-    /// A built-in color, slot 0 to 3, or a color of the plugin itself.
+    pub id: Id,
+    /// What the windows show, in plain text.
+    pub label: Localized<Text<40>>,
+    /// Its color, which the user can change: a built-in color, or a color of
+    /// the plugin itself.
+    #[serde(deserialize_with = "color")]
+    #[cfg_attr(test, schemars(with = "Color"))]
     pub color: LampColor,
-    /// 1 to 9: the live key of the highest priority gives the state.
-    pub priority: u8,
-    /// How long a key keeps the state without a new event.
-    pub ttl: Option<Duration>,
+    /// 1 by default: the live key of the highest priority gives the state.
+    #[serde(default = "lowest")]
+    pub priority: Within<1, 9>,
+    /// The seconds that a key keeps this state without a new event.
+    ttl: Option<Within<1, 86_400>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl State {
+    /// How long a key keeps the state without a new event.
+    pub fn ttl(&self) -> Option<Duration> {
+        self.ttl.map(|ttl| Duration::from_secs(ttl.0.into()))
+    }
+}
+
+fn lowest() -> Within<1, 9> {
+    Within(1)
+}
+
+/// A built-in color by its name, or a color of the plugin itself.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(
+    untagged,
+    expecting = "a color is `green`, `orange`, `red`, `warm_white` or `{ \"x\": …, \"y\": … }`"
+)]
+enum Color {
+    BuiltIn(BuiltIn),
+    Own(Chromaticity),
+}
+
+/// A CIE 1931 chromaticity, x + y at most 1.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
+struct Chromaticity {
+    #[cfg_attr(test, schemars(with = "Number", extend("minimum" = 0, "exclusiveMaximum" = 1)))]
+    x: f64,
+    #[cfg_attr(test, schemars(with = "Number", extend("exclusiveMinimum" = 0, "exclusiveMaximum" = 1)))]
+    y: f64,
+}
+
+// In the order of their slots.
+#[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+enum BuiltIn {
+    Green,
+    Orange,
+    Red,
+    WarmWhite,
+}
+
+fn color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LampColor, D::Error> {
+    match Color::deserialize(deserializer)? {
+        Color::BuiltIn(color) => Ok(LampColor::Slot(color as u8)),
+        Color::Own(Chromaticity { x, y }) => Xy::from_coordinates(x, y)
+            .map(LampColor::Xy)
+            .ok_or_else(|| D::Error::custom(format!("no color has x {x} and y {y}"))),
+    }
+}
+
+/// The events of a program that Disled does not run.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
 pub struct Events {
     /// Who sends them, such as "Claude Code".
-    pub from: Localized<String>,
-    /// A JSON pointer to what tells the sources apart, such as a session.
-    pub key: Option<String>,
-    pub rules: Vec<Rule>,
+    pub from: Localized<Text<40>>,
+    /// Where an event says what tells the sources apart, such as a session:
+    /// a JSON pointer (RFC 6901), or a list of them from the widest to the
+    /// narrowest.
+    #[serde(default, deserialize_with = "pointers")]
+    #[cfg_attr(test, schemars(with = "Pointers"))]
+    pub key: Vec<Pointer>,
 }
 
-/// The command of a program, for each system.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A JSON pointer, such as `/session_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(try_from = "String")]
+#[cfg_attr(test, schemars(extend("pattern" = "^/")))]
+pub struct Pointer(String);
+
+impl TryFrom<String> for Pointer {
+    type Error = String;
+
+    fn try_from(pointer: String) -> Result<Self, String> {
+        if pointer.starts_with('/') {
+            Ok(Self(pointer))
+        } else {
+            Err(format!("`{pointer}` is not a JSON pointer"))
+        }
+    }
+}
+
+impl Deref for Pointer {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(
+    untagged,
+    expecting = "a key is a JSON pointer such as `/session`, or a list of them"
+)]
+enum Pointers {
+    One(Pointer),
+    Several(Vec<Pointer>),
+}
+
+fn pointers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Pointer>, D::Error> {
+    Ok(match Pointers::deserialize(deserializer)? {
+        Pointers::One(pointer) => vec![pointer],
+        Pointers::Several(pointers) => pointers,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct Command(Vec<String>);
+
+impl TryFrom<Vec<String>> for Command {
+    type Error = &'static str;
+
+    fn try_from(command: Vec<String>) -> Result<Self, Self::Error> {
+        let program = command.first().filter(|program| !program.is_empty());
+        let extension = program
+            .ok_or("a command without a program")?
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase());
+        // Rust runs them only with an escape that a plugin could get wrong.
+        if matches!(extension.as_deref(), Some("bat" | "cmd")) {
+            return Err("a batch file is not a program");
+        }
+        Ok(Self(command))
+    }
+}
+
+/// The command of the program for each system, else the default one. A
+/// system without either cannot run the plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(test, schemars(extend("minProperties" = 1)))]
 pub struct Run {
-    pub windows: Option<Vec<String>>,
-    pub macos: Option<Vec<String>>,
-    pub linux: Option<Vec<String>>,
-    pub default: Option<Vec<String>>,
+    windows: Option<Command>,
+    macos: Option<Command>,
+    linux: Option<Command>,
+    default: Option<Command>,
 }
 
 impl Run {
@@ -199,352 +428,315 @@ impl Run {
         } else {
             &self.linux
         };
-        own.as_deref().or(self.default.as_deref())
+        let command = own.as_ref().or(self.default.as_ref())?;
+        Some(&command.0)
     }
 }
 
-/// The block of an installation note: a text, or JSON that the app shows
-/// indented.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Block {
-    Text(String),
-    Json(Value),
-}
-
-impl Block {
-    /// The block as the note shows it, before Disled fills in the address
-    /// and the token.
-    pub fn text(&self) -> String {
-        match self {
-            Block::Text(text) => text.clone(),
-            Block::Json(value) => serde_json::to_string_pretty(value).unwrap_or_default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
+/// What the user must do, such as paste a block into another program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
 pub struct Note {
     /// Paragraphs, where a passage between backquotes shows as code.
-    pub text: Option<Localized<Vec<String>>>,
+    pub text: Option<Localized<Vec<Text<500>>>>,
     /// The file the block goes into, such as "settings.json".
-    pub file: Option<String>,
+    pub file: Option<Text<64>>,
+    /// A text to copy, or JSON that shows with 2 spaces of indentation: 16
+    /// KiB at most.
+    #[cfg_attr(test, schemars(with = "Option<Value>"))]
     pub block: Option<Block>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl Note {
+    pub fn digest(&self) -> String {
+        let note = serde_json::to_vec(self).expect("texts only");
+        scan::hex(&Sha256::digest(note))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
+pub struct Block(pub String);
+
+impl TryFrom<Value> for Block {
+    type Error = String;
+
+    fn try_from(block: Value) -> Result<Self, String> {
+        let text = match block {
+            Value::String(text) => text,
+            json => serde_json::to_string_pretty(&json).map_err(|error| error.to_string())?,
+        };
+        if text.len() > MAX_BLOCK {
+            return Err(format!("a block of {} bytes, past 16 KiB", text.len()));
+        }
+        Ok(Self(text))
+    }
+}
+
+/// `plugin.json`, version 3 of the plugin API of Disled
+/// (docs/plugins/manifest.md). The schema refuses the fields and values that
+/// the app ignores, which are typos most of the time.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(deny_unknown_fields))]
+#[cfg_attr(test, schemars(title = "Disled plugin manifest"))]
 pub struct Manifest {
-    pub id: String,
-    pub name: String,
+    /// The name of the folder of the plugin.
+    pub id: Id,
+    /// The name that the windows show.
+    pub name: Text<32>,
+    /// The version of the plugin, in SemVer, such as 1.2.0.
     pub version: Version,
-    pub author: String,
-    /// One of `ICONS`.
-    pub icon: String,
-    pub description: Localized<String>,
-    pub capabilities: Capabilities,
+    /// Shown after "by".
+    pub author: Text<40>,
+    #[serde(default)]
+    pub icon: Icon,
+    /// What the plugin does, in plain text.
+    pub description: Localized<Text<300>>,
+    /// `alert` and `lamp`, which the approval lists with what the other
+    /// fields say.
+    #[serde(default)]
+    capabilities: Vec<Capability>,
+    /// The states of the plugin, whose ids differ. With them, the lamp can
+    /// follow the plugin.
+    #[serde(default)]
+    #[cfg_attr(test, schemars(length(max = MAX_STATES)))]
     pub states: Vec<State>,
-    /// The state shown when no key is alive.
-    pub idle: Option<String>,
+    /// The id of the state shown when no key is alive.
+    pub idle: Option<Id>,
     pub events: Option<Events>,
     pub run: Option<Run>,
     pub note: Option<Note>,
 }
 
-/// An id: a lowercase letter or digit, then up to 31 of them or dashes.
-pub fn valid_id(id: &str) -> bool {
-    let mut chars = id.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-        && id.len() <= 32
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+/// Why a notification of a plugin does nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    State(String),
+    Alert,
 }
 
-fn valid_state_id(id: &str) -> bool {
-    (1..=32).contains(&id.len())
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-/// The color of a state in a manifest: a built-in color by its name, or a
-/// chromaticity of the plugin itself, `{ "x": 0.17, "y": 0.7 }`.
-fn state_color(value: &Value) -> Option<LampColor> {
-    if let Some(name) = value.as_str() {
-        let slot = ["green", "orange", "red", "warm_white"]
-            .iter()
-            .position(|known| *known == name)?;
-        return u8::try_from(slot).ok().map(LampColor::Slot);
+impl fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refusal::State(state) => write!(formatter, "no state `{state}` in the manifest"),
+            Refusal::Alert => formatter.write_str("an alert needs the capability `alert`"),
+        }
     }
-    let object = value.as_object().filter(|object| object.len() == 2)?;
-    let coordinate = |key: &str| object.get(key).and_then(Value::as_f64);
-    Xy::from_coordinates(coordinate("x")?, coordinate("y")?).map(LampColor::Xy)
 }
 
 /// Reads the manifest of the plugin in `folder`.
 pub fn read(folder: &Path) -> Result<Manifest, Reason> {
-    let name = folder
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    Manifest::from_value(&read_json(folder)?, Some(name))
+    let manifest = read_any(folder)?;
+    if folder.file_name().and_then(|name| name.to_str()) == Some(&*manifest.id) {
+        Ok(manifest)
+    } else {
+        Err(Reason::Id)
+    }
 }
 
-/// The `plugin.json` of `folder` as JSON, before the check of its fields.
-pub(super) fn read_json(folder: &Path) -> Result<Value, Reason> {
-    let text = match std::fs::read_to_string(folder.join(FILE)) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Err(Reason::Missing),
-        // Not UTF-8.
-        Err(error) if error.kind() == ErrorKind::InvalidData => {
-            return Err(Reason::Json { line: 1 });
-        }
-        Err(_) => return Err(Reason::Io),
-    };
-    serde_json::from_str(&text).map_err(|error| Reason::Json { line: error.line() })
+/// Reads the manifest of `folder`, whatever its name.
+pub(super) fn read_any(folder: &Path) -> Result<Manifest, Reason> {
+    let text = std::fs::read_to_string(folder.join(FILE)).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Reason::Missing,
+        ErrorKind::InvalidData => Reason::Manifest {
+            detail: "not UTF-8".into(),
+        },
+        _ => Reason::Io,
+    })?;
+    Manifest::parse(&text)
 }
 
 impl Manifest {
-    /// Checks a manifest. `folder` is the name of the folder of the plugin,
-    /// which its id must match; none for an import, whose folder takes the id.
-    pub fn from_value(value: &Value, folder: Option<&str>) -> Result<Self, Reason> {
-        let object = value.as_object().ok_or(Reason::Json { line: 1 })?;
-        let api = object.get("api").ok_or_else(|| missing("api"))?;
-        match api.as_u64() {
-            Some(API) => {}
-            Some(other) if other > 0 => return Err(Reason::Api { api: other }),
-            _ => return Err(invalid("api")),
+    /// Reads the version of the API first, which the other fields follow.
+    pub fn parse(text: &str) -> Result<Self, Reason> {
+        #[derive(Deserialize)]
+        struct Header {
+            api: u64,
+            #[serde(default)]
+            name: Value,
         }
-        let id = string(object, "id")?;
-        if !valid_id(&id) {
-            return Err(invalid("id"));
+        fn read<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, Reason> {
+            serde_json::from_str(text).map_err(|error| Reason::Manifest {
+                detail: error.to_string(),
+            })
         }
-        if folder.is_some_and(|folder| folder != id) {
-            return Err(Reason::Id);
+
+        let Header { api, name } = read(text)?;
+        if api != API {
+            let name = serde_json::from_value::<Text<32>>(name).ok();
+            let name = name.map(|name| name.to_string());
+            return Err(if api < API {
+                Reason::Earlier { name }
+            } else {
+                Reason::Later { name }
+            });
         }
-        let name = text(object.get("name").ok_or_else(|| missing("name"))?, 32)
-            .ok_or_else(|| invalid("name"))?;
-        let version =
-            Version::parse(&string(object, "version")?).map_err(|_| invalid("version"))?;
-        let author = text(object.get("author").ok_or_else(|| missing("author"))?, 40)
-            .ok_or_else(|| invalid("author"))?;
-        let icon = object
-            .get("icon")
-            .and_then(Value::as_str)
-            .filter(|icon| ICONS.contains(icon))
-            .unwrap_or(DEFAULT_ICON)
-            .to_owned();
-        let description = localized(object.get("description"), "description", |value| {
-            text(value, MAX_DESCRIPTION)
-        })?;
-        let capabilities = capabilities(object)?;
-        let states = if capabilities.color {
-            states(object.get("states").ok_or_else(|| missing("states"))?)?
-        } else {
-            Vec::new()
-        };
-        let idle = match object.get("idle") {
-            None => None,
-            Some(idle) => {
-                let idle = idle.as_str().ok_or_else(|| invalid("idle"))?;
-                if !states.iter().any(|state| state.id == idle) {
-                    return Err(invalid("idle"));
-                }
-                Some(idle.to_owned())
+        let manifest: Self = read(text)?;
+        manifest
+            .check()
+            .map_err(|detail| Reason::Manifest { detail })?;
+        Ok(manifest)
+    }
+
+    /// The links between the fields, which their types cannot say.
+    fn check(&self) -> Result<(), String> {
+        let states = &self.states;
+        if states.len() > MAX_STATES {
+            return Err(format!("{} states, past {MAX_STATES}", states.len()));
+        }
+        for (at, state) in states.iter().enumerate() {
+            if states[..at].iter().any(|before| before.id == state.id) {
+                return Err(format!("two states have the id `{}`", &*state.id));
             }
+        }
+        if let Some(idle) = &self.idle
+            && self.state(idle).is_none()
+        {
+            return Err(format!("`idle` names no state: `{}`", &**idle));
+        }
+        match &self.run {
+            None if self.events.is_none() => Err("a plugin needs `run` or `events`".into()),
+            None if self.can(Capability::Lamp) => {
+                Err("the capability `lamp` needs `run`, a program that reads the lamp".into())
+            }
+            Some(Run {
+                windows: None,
+                macos: None,
+                linux: None,
+                default: None,
+            }) => Err("`run` has no command".into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn can(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            run: self.run.is_some(),
+            color: !self.states.is_empty(),
+            alert: self.can(Capability::Alert),
+            events: self.events.is_some(),
+            lamp: self.can(Capability::Lamp),
+        }
+    }
+
+    pub fn command(&self) -> Option<&[String]> {
+        self.run.as_ref()?.command()
+    }
+
+    /// No more abilities than `former`, and the same command.
+    pub fn asks_no_more_than(&self, former: &Self) -> bool {
+        let abilities = |manifest: &Self| {
+            let Capabilities {
+                run,
+                color,
+                alert,
+                events,
+                lamp,
+            } = manifest.capabilities();
+            [run, color, alert, events, lamp]
         };
-        let events = match (capabilities.events, object.get("events")) {
-            (true, Some(events)) => Some(read_events(events, &states)?),
-            (true, None) => return Err(missing("events")),
-            (false, Some(_)) => return Err(invalid("events")),
-            (false, None) => None,
-        };
-        let run = match (capabilities.run, object.get("run")) {
-            (true, Some(run)) => Some(read_run(run)?),
-            (true, None) => return Err(missing("run")),
-            (false, Some(_)) => return Err(invalid("run")),
-            (false, None) => None,
-        };
-        let note = object.get("note").map(read_note).transpose()?;
-        Ok(Self {
-            id,
-            name,
-            version,
-            author,
-            icon,
-            description,
-            capabilities,
-            states,
-            idle,
-            events,
-            run,
-            note,
-        })
+        let mut both = abilities(self).into_iter().zip(abilities(former));
+        both.all(|(asked, had)| had || !asked) && self.command() == former.command()
+    }
+
+    /// Made for other systems: it has a program, and no command for this one.
+    pub fn is_foreign(&self) -> bool {
+        self.run.is_some() && self.command().is_none()
     }
 
     /// The state of this id.
     pub fn state(&self, id: &str) -> Option<&State> {
-        self.states.iter().find(|state| state.id == id)
+        self.states.iter().find(|state| &*state.id == id)
     }
-}
 
-fn string(object: &Map<String, Value>, field: &str) -> Result<String, Reason> {
-    object
-        .get(field)
-        .ok_or_else(|| missing(field))?
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(field))
-}
-
-/// The capabilities it declares, of which this API knows five; others are
-/// ignored, and never granted. A plugin runs a program or gets events, and
-/// only a program reads the lamp, on its input.
-fn capabilities(object: &Map<String, Value>) -> Result<Capabilities, Reason> {
-    let list = object
-        .get("capabilities")
-        .ok_or_else(|| missing("capabilities"))?
-        .as_array()
-        .ok_or_else(|| invalid("capabilities"))?;
-    let mut capabilities = Capabilities::default();
-    for capability in list {
-        match capability.as_str() {
-            Some("run") => capabilities.run = true,
-            Some("color") => capabilities.color = true,
-            Some("alert") => capabilities.alert = true,
-            Some("events") => capabilities.events = true,
-            Some("lamp") => capabilities.lamp = true,
-            Some(_) => {}
-            None => return Err(invalid("capabilities")),
+    pub fn allows(&self, note: &Notification) -> Result<(), Refusal> {
+        match note {
+            Notification::State { state, .. } if self.state(state).is_none() => {
+                Err(Refusal::State(state.clone()))
+            }
+            Notification::State { alert: true, .. } | Notification::Alert
+                if !self.can(Capability::Alert) =>
+            {
+                Err(Refusal::Alert)
+            }
+            _ => Ok(()),
         }
     }
-    if capabilities.run || (capabilities.events && !capabilities.lamp) {
-        Ok(capabilities)
-    } else {
-        Err(invalid("capabilities"))
-    }
 }
 
-fn states(value: &Value) -> Result<Vec<State>, Reason> {
-    let list = value.as_array().ok_or_else(|| invalid("states"))?;
-    if !(1..=MAX_STATES).contains(&list.len()) {
-        return Err(invalid("states"));
-    }
-    let mut states: Vec<State> = Vec::new();
-    for state in list {
-        let state = read_state(state).ok_or_else(|| invalid("states"))?;
-        if states.iter().any(|known| known.id == state.id) {
-            return Err(invalid("states"));
+/// The schemas that the attributes of the types above cannot write.
+#[cfg(test)]
+mod schema {
+    use std::borrow::Cow;
+
+    use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+
+    use super::{Command, Localized, Text, Within};
+
+    impl<const MAX: usize> JsonSchema for Text<MAX> {
+        fn schema_name() -> Cow<'static, str> {
+            format!("text{MAX}").into()
         }
-        states.push(state);
-    }
-    Ok(states)
-}
 
-fn read_state(value: &Value) -> Option<State> {
-    let object = value.as_object()?;
-    let id = object.get("id")?.as_str().filter(|id| valid_state_id(id))?;
-    let label = localized(object.get("label"), "label", |value| text(value, MAX_LABEL)).ok()?;
-    let color = state_color(object.get("color")?)?;
-    let priority = match object.get("priority") {
-        None => 1,
-        Some(priority) => u8::try_from(priority.as_u64().filter(|p| (1..=9).contains(p))?).ok()?,
-    };
-    let ttl = match object.get("ttl") {
-        None => None,
-        Some(ttl) => Some(Duration::from_secs(
-            ttl.as_u64().filter(|ttl| (1..=MAX_TTL_S).contains(ttl))?,
-        )),
-    };
-    Some(State {
-        id: id.to_owned(),
-        label,
-        color,
-        priority,
-        ttl,
-    })
-}
-
-fn read_events(value: &Value, states: &[State]) -> Result<Events, Reason> {
-    let object = value.as_object().ok_or_else(|| invalid("events"))?;
-    let from = localized(object.get("from"), "events.from", |value| text(value, 40))?;
-    let key = match object.get("key") {
-        None => None,
-        Some(key) => Some(
-            key.as_str()
-                .filter(|key| rules::is_pointer(key))
-                .ok_or_else(|| invalid("events.key"))?
-                .to_owned(),
-        ),
-    };
-    let rules = rules::parse(
-        object.get("rules").ok_or_else(|| missing("events.rules"))?,
-        |state| states.iter().any(|known| known.id == state),
-    )
-    .ok_or_else(|| invalid("events.rules"))?;
-    Ok(Events { from, key, rules })
-}
-
-fn read_run(value: &Value) -> Result<Run, Reason> {
-    let object = value.as_object().ok_or_else(|| invalid("run"))?;
-    let command = |field: &str| -> Result<Option<Vec<String>>, Reason> {
-        match object.get(field) {
-            None => Ok(None),
-            Some(Value::Array(arguments)) if !arguments.is_empty() => arguments
-                .iter()
-                .map(|argument| argument.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-                .filter(|arguments| !arguments[0].is_empty())
-                .map(Some)
-                .ok_or_else(|| invalid("run")),
-            Some(_) => Err(invalid("run")),
+        fn json_schema(_: &mut SchemaGenerator) -> Schema {
+            json_schema!({ "type": "string", "minLength": 1, "maxLength": MAX })
         }
-    };
-    let run = Run {
-        windows: command("windows")?,
-        macos: command("macos")?,
-        linux: command("linux")?,
-        default: command("default")?,
-    };
-    // A program that has no command for this system cannot run here.
-    if run.command().is_some() {
-        Ok(run)
-    } else {
-        Err(invalid("run"))
     }
-}
 
-fn read_note(value: &Value) -> Result<Note, Reason> {
-    let object = value.as_object().ok_or_else(|| invalid("note"))?;
-    let paragraphs = match object.get("text") {
-        None => None,
-        Some(paragraphs) => Some(localized(Some(paragraphs), "note.text", |value| {
-            value
-                .as_array()?
-                .iter()
-                .map(|paragraph| text(paragraph, MAX_PARAGRAPH))
-                .collect()
-        })?),
-    };
-    let file = match object.get("file") {
-        None => None,
-        Some(file) => Some(text(file, 64).ok_or_else(|| invalid("note.file"))?),
-    };
-    let block = match object.get("block") {
-        None => None,
-        Some(Value::String(text)) => Some(Block::Text(text.clone())),
-        Some(json) => Some(Block::Json(json.clone())),
-    };
-    if block
-        .as_ref()
-        .is_some_and(|block| block.text().len() > MAX_BLOCK)
-    {
-        return Err(invalid("note.block"));
+    impl<const MIN: u32, const MAX: u32> JsonSchema for Within<MIN, MAX> {
+        fn inline_schema() -> bool {
+            true
+        }
+
+        fn schema_name() -> Cow<'static, str> {
+            format!("from{MIN}to{MAX}").into()
+        }
+
+        fn json_schema(_: &mut SchemaGenerator) -> Schema {
+            json_schema!({ "type": "integer", "minimum": MIN, "maximum": MAX })
+        }
     }
-    Ok(Note {
-        text: paragraphs,
-        file,
-        block,
-    })
+
+    impl<T: JsonSchema> JsonSchema for Localized<T> {
+        fn schema_name() -> Cow<'static, str> {
+            format!("localized_{}", T::schema_name()).into()
+        }
+
+        fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+            let value = generator.subschema_for::<T>();
+            json_schema!({
+                "description": "One for every language, or an object by language, such as { \"en\": …, \"fr\": … }.",
+                "anyOf": [
+                    value,
+                    { "type": "object", "minProperties": 1, "additionalProperties": value }
+                ]
+            })
+        }
+    }
+
+    impl JsonSchema for Command {
+        fn schema_name() -> Cow<'static, str> {
+            "command".into()
+        }
+
+        fn json_schema(_: &mut SchemaGenerator) -> Schema {
+            json_schema!({
+                "description": "The program, never a batch file, then its arguments.",
+                "type": "array",
+                "minItems": 1,
+                "items": [{
+                    "type": "string",
+                    "minLength": 1,
+                    "not": { "pattern": "\\.([bB][aA][tT]|[cC][mM][dD])$" }
+                }],
+                "additionalItems": { "type": "string" }
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -552,435 +744,183 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A manifest like that of the Claude Code plugin of the catalog, without
-    /// its note.
-    fn claude_code() -> Value {
+    /// With a field, an icon and a capability that this app does not know.
+    fn manifest() -> Value {
         json!({
-            "api": 2,
+            "$schema": "plugin-3.schema.json",
+            "api": 3,
             "id": "claude-code",
             "name": "Claude Code",
-            "version": "1.0.0",
-            "author": "le projet Disled",
-            "icon": "terminal",
-            "description": { "fr": "Montre sur la lampe ce que fait Claude Code." },
-            "capabilities": ["color", "alert", "events"],
+            "version": "3.0.0",
+            "author": "Disled",
+            "icon": "skull",
+            "description": { "fr": "Montre ce que fait Claude Code." },
+            "capabilities": ["alert", "camera"],
             "states": [
-                { "id": "waiting", "label": { "fr": "Claude attend votre réponse" }, "color": "orange", "priority": 3, "ttl": 1800 },
-                { "id": "working", "label": { "fr": "Claude travaille" }, "color": "red", "priority": 2, "ttl": 600 },
-                { "id": "done", "label": { "fr": "Claude a fini" }, "color": "green", "priority": 1, "ttl": 1800 }
+                { "id": "waiting", "label": { "fr": "Attend" }, "color": "orange", "priority": 3 },
+                { "id": "done", "label": "Claude a fini", "color": "green" }
             ],
-            "idle": "done",
-            "events": {
-                "from": "Claude Code",
-                "key": "/session_id",
-                "rules": [
-                    { "when": { "/hook_event_name": "SessionEnd" }, "clear": true },
-                    { "when": { "/hook_event_name": ["PermissionRequest", "Elicitation", "StopFailure"] }, "state": "waiting", "alert": true },
-                    { "when": { "/hook_event_name": "Stop" }, "state": "done" }
-                ]
-            }
+            "idle": null,
+            "events": { "from": "Claude Code", "key": ["/session_id", "/agent_id"] },
+            "run": null
         })
     }
 
-    fn pomodoro() -> Value {
-        json!({
-            "api": 2,
-            "id": "pomodoro",
-            "name": "Pomodoro",
-            "version": "1.2.0",
-            "author": "lea-dev",
-            "icon": "timer",
-            "description": { "fr": "Ne pas déranger pendant vos sessions, Disponible pendant les pauses." },
-            "capabilities": ["run", "color", "alert"],
-            "states": [
-                { "id": "work", "label": { "fr": "Session" }, "color": "red", "priority": 2 },
-                { "id": "break", "label": { "fr": "Pause" }, "color": "green" }
-            ],
-            "run": { "default": ["node", "index.js"] }
-        })
+    fn with(place: &str, value: Value) -> Result<Manifest, Reason> {
+        let mut manifest = manifest();
+        *manifest.pointer_mut(place).expect(place) = value;
+        Manifest::parse(&manifest.to_string())
     }
 
     #[test]
-    fn the_example_manifests_read() {
-        let manifest = Manifest::from_value(&claude_code(), Some("claude-code")).expect("read");
-        assert_eq!(manifest.name, "Claude Code");
-        assert_eq!(manifest.icon, "terminal");
-        assert!(manifest.capabilities.events && manifest.capabilities.alert);
-        assert!(!manifest.capabilities.run);
-        assert_eq!(
-            manifest.state("working").and_then(|state| state.ttl),
-            Some(Duration::from_secs(600))
-        );
-        assert_eq!(manifest.idle.as_deref(), Some("done"));
-        assert_eq!(
-            manifest.events.as_ref().map(|events| events.rules.len()),
-            Some(3)
-        );
-        // The id is the name of the folder.
-        assert_eq!(
-            Manifest::from_value(&claude_code(), Some("autre")),
-            Err(Reason::Id)
-        );
-
-        let manifest = Manifest::from_value(&pomodoro(), Some("pomodoro")).expect("read");
-        assert_eq!(manifest.state("break").map(|state| state.priority), Some(1));
-        assert_eq!(
-            manifest.run.as_ref().and_then(Run::command),
-            Some(&["node".to_owned(), "index.js".to_owned()][..])
-        );
-        let mut value = pomodoro();
-        value["capabilities"] = json!(["run", "color", "lamp"]);
-        let manifest = Manifest::from_value(&value, Some("pomodoro")).expect("read");
-        assert!(manifest.capabilities.lamp && manifest.capabilities.run);
+    fn what_a_plugin_can_do_comes_from_its_fields() {
+        let can = |manifest: &Value| {
+            let manifest = Manifest::parse(&manifest.to_string()).expect("read");
+            manifest.capabilities()
+        };
+        let mut manifest = manifest();
+        let events = Capabilities {
+            color: true,
+            alert: true,
+            events: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(can(&manifest), events);
+        manifest["capabilities"] = json!(["lamp"]);
+        manifest["states"] = json!([]);
+        manifest["events"] = Value::Null;
+        manifest["run"] = json!({ "default": ["node", "index.js"] });
+        let program = Capabilities {
+            run: true,
+            lamp: true,
+            ..Capabilities::default()
+        };
+        assert_eq!(can(&manifest), program);
     }
 
     #[test]
     fn a_state_color_is_a_built_in_name_or_a_chromaticity() {
-        let mut value = claude_code();
+        let own = LampColor::Xy(Xy { x: 11141, y: 45875 });
         for (color, read) in [
             (json!("green"), LampColor::Slot(0)),
             (json!("orange"), LampColor::Slot(1)),
             (json!("red"), LampColor::Slot(2)),
             (json!("warm_white"), LampColor::Slot(3)),
-            (
-                json!({ "x": 0.17, "y": 0.7 }),
-                LampColor::Xy(Xy { x: 11141, y: 45875 }),
-            ),
+            (json!({ "x": 0.17, "y": 0.7 }), own),
         ] {
-            value["states"][0]["color"] = color;
-            let manifest = Manifest::from_value(&value, Some("claude-code")).expect("read");
-            assert_eq!(
-                manifest.state("waiting").map(|state| state.color),
-                Some(read)
-            );
+            let manifest = with("/states/0/color", color).expect("read");
+            assert_eq!(manifest.states[0].color, read);
         }
     }
 
     #[test]
-    fn a_text_comes_in_the_language_of_the_app_or_english_or_french() {
-        let mut value = claude_code();
-        value["description"] = json!({ "fr": "Français", "en": "English", "de": "Deutsch" });
-        let manifest = Manifest::from_value(&value, Some("claude-code")).expect("read");
-        assert_eq!(manifest.description.get("fr"), "Français");
-        assert_eq!(manifest.description.get("es"), "English");
-        value["description"] = json!({ "fr": "Français" });
-        let manifest = Manifest::from_value(&value, Some("claude-code")).expect("read");
-        assert_eq!(manifest.description.get("en"), "Français");
-        value["description"] = json!("Partout");
-        let manifest = Manifest::from_value(&value, Some("claude-code")).expect("read");
-        assert_eq!(manifest.description.get("en"), "Partout");
+    fn a_manifest_of_another_api_says_which() {
+        let name = Some("Timer".to_owned());
+        let earlier = Reason::Earlier { name: name.clone() };
+        for (api, reason) in [(2, earlier), (4, Reason::Later { name })] {
+            let manifest = json!({ "api": api, "name": "Timer", "states": "another shape" });
+            assert_eq!(Manifest::parse(&manifest.to_string()), Err(reason));
+        }
     }
 
     #[test]
-    fn unknown_fields_and_capabilities_are_ignored() {
-        let mut value = claude_code();
-        value["homepage"] = json!("https://example.com");
-        value["capabilities"] = json!(["color", "alert", "events", "camera"]);
-        value["icon"] = json!("skull");
-        let manifest = Manifest::from_value(&value, Some("claude-code")).expect("read");
-        assert_eq!(
-            manifest.capabilities,
-            Capabilities {
-                run: false,
-                color: true,
-                alert: true,
-                events: true,
-                lamp: false,
+    fn a_manifest_that_breaks_a_rule_is_refused_with_its_reason() {
+        let done = manifest()["states"][1].clone();
+        for (place, value, reason) in [
+            ("/id", json!("a/../x"), "`a/../x` is not an id"),
+            ("/name", json!("é".repeat(33)), "33 characters, past 32"),
+            ("/version", json!("1.0"), "parsing minor version"),
+            ("/author", json!(""), "an empty text"),
+            ("/description", json!({}), "no language"),
+            ("/capabilities", json!(["lamp"]), "`lamp` needs `run`"),
+            ("/states", json!(vec![done; 9]), "9 states, past 8"),
+            ("/states/0/id", json!("done"), "two states have the id"),
+            ("/states/0/color", json!("pink"), "a color is `green`"),
+            ("/states/0/color", json!({ "x": 0.6, "y": 0.5 }), "no color"),
+            ("/states/0/priority", json!(10), "10 is not from 1 to 9"),
+            ("/idle", json!("asleep"), "`idle` names no state"),
+            ("/events", Value::Null, "needs `run` or `events`"),
+            ("/events/key", json!("session"), "a key is a JSON pointer"),
+            ("/run", json!({}), "`run` has no command"),
+            ("/run", json!({ "default": [] }), "without a program"),
+            ("/run", json!({ "default": ["a.CMD"] }), "a batch file"),
+        ] {
+            match with(place, value) {
+                Err(Reason::Manifest { detail }) if detail.contains(reason) => {}
+                read => panic!("{place}, {reason}: {read:?}"),
             }
-        );
-        // An icon outside the list falls back to the puzzle.
-        assert_eq!(manifest.icon, "puzzle");
-    }
-
-    /// docs/plugins/plugin.schema.json and this reader agree, but on two
-    /// kinds of manifests: the schema refuses the fields and values that the
-    /// reader ignores, and it cannot see the links between fields that the
-    /// reader checks. The reader also says why it refuses one.
-    #[test]
-    fn the_schema_says_what_the_reader_says() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins/plugin.schema.json");
-        let schema: Value =
-            serde_json::from_str(&std::fs::read_to_string(path).expect("schema")).expect("JSON");
-        assert_eq!(schema["properties"]["icon"]["enum"], json!(ICONS));
-        let validator = jsonschema::validator_for(&schema).expect("a valid schema");
-        let with = |mut value: Value, change: fn(&mut Value)| {
-            change(&mut value);
-            value
-        };
-        // The manifest, whether the schema takes it, what the reader says.
-        let cases: Vec<(&str, Value, bool, Result<(), Reason>)> = vec![
-            ("claude code", claude_code(), true, Ok(())),
-            ("pomodoro", pomodoro(), true, Ok(())),
-            (
-                "a program that reads the lamp",
-                with(pomodoro(), |v| {
-                    v["capabilities"] = json!(["run", "color", "lamp"])
-                }),
-                true,
-                Ok(()),
-            ),
-            (
-                "the address of the schema",
-                with(pomodoro(), |v| v["$schema"] = json!("plugin.schema.json")),
-                true,
-                Ok(()),
-            ),
-            (
-                "a condition on a list",
-                with(claude_code(), |v| {
-                    v["events"]["rules"][0]["when"]["/tools"] = json!({ "nonEmpty": true });
-                }),
-                true,
-                Ok(()),
-            ),
-            (
-                "events that read the lamp",
-                with(claude_code(), |v| {
-                    v["capabilities"] = json!(["color", "events", "lamp"]);
-                }),
-                false,
-                Err(invalid("capabilities")),
-            ),
-            (
-                "no name",
-                with(claude_code(), |v| {
-                    v.as_object_mut().map(|o| o.remove("name"));
-                }),
-                false,
-                Err(missing("name")),
-            ),
-            (
-                "a later API",
-                with(claude_code(), |v| v["api"] = json!(3)),
-                false,
-                Err(Reason::Api { api: 3 }),
-            ),
-            (
-                "the API of app 2",
-                with(claude_code(), |v| v["api"] = json!(1)),
-                false,
-                Err(Reason::Api { api: 1 }),
-            ),
-            (
-                "a long name",
-                with(claude_code(), |v| v["name"] = json!("x".repeat(33))),
-                false,
-                Err(invalid("name")),
-            ),
-            (
-                "not SemVer",
-                with(claude_code(), |v| v["version"] = json!("1.0")),
-                false,
-                Err(invalid("version")),
-            ),
-            (
-                "neither a program nor events",
-                with(claude_code(), |v| v["capabilities"] = json!(["color"])),
-                false,
-                Err(invalid("capabilities")),
-            ),
-            (
-                "a color without states",
-                with(claude_code(), |v| {
-                    v.as_object_mut().map(|o| o.remove("states"));
-                }),
-                false,
-                Err(missing("states")),
-            ),
-            (
-                "a color that is not built in",
-                with(claude_code(), |v| v["states"][0]["color"] = json!("pink")),
-                false,
-                Err(invalid("states")),
-            ),
-            (
-                "the warm white",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!("warm_white")
-                }),
-                true,
-                Ok(()),
-            ),
-            (
-                "the warm white of API 1",
-                with(claude_code(), |v| v["states"][0]["color"] = json!("warm")),
-                false,
-                Err(invalid("states")),
-            ),
-            (
-                "a color of the plugin itself",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!({ "x": 0.17, "y": 0.7 })
-                }),
-                true,
-                Ok(()),
-            ),
-            (
-                "a color without y",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!({ "x": 0.17 })
-                }),
-                false,
-                Err(invalid("states")),
-            ),
-            (
-                "a color in another space",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!({ "x": 0.17, "y": 0.7, "z": 0.13 })
-                }),
-                false,
-                Err(invalid("states")),
-            ),
-            (
-                "a coordinate past 1",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!({ "x": 1.2, "y": 0.3 })
-                }),
-                false,
-                Err(invalid("states")),
-            ),
-            (
-                "an empty command",
-                with(pomodoro(), |v| v["run"] = json!({ "default": [] })),
-                false,
-                Err(invalid("run")),
-            ),
-            (
-                "events without the capability",
-                with(pomodoro(), |v| {
-                    v["events"] = json!({ "from": "x", "rules": [] });
-                }),
-                false,
-                Err(invalid("events")),
-            ),
-            (
-                "a rule without an action",
-                with(claude_code(), |v| {
-                    v["events"]["rules"] = json!([{ "when": {} }])
-                }),
-                false,
-                Err(invalid("events.rules")),
-            ),
-            (
-                "a condition that is not a pointer",
-                with(claude_code(), |v| {
-                    v["events"]["rules"][0]["when"] = json!({ "event": "end" });
-                }),
-                false,
-                Err(invalid("events.rules")),
-            ),
-            // The schema is stricter: these are typos most of the time.
-            (
-                "an unknown field",
-                with(claude_code(), |v| {
-                    v["homepage"] = json!("https://example.com")
-                }),
-                false,
-                Ok(()),
-            ),
-            (
-                "an unknown icon",
-                with(claude_code(), |v| v["icon"] = json!("skull")),
-                false,
-                Ok(()),
-            ),
-            (
-                "an unknown capability",
-                with(claude_code(), |v| {
-                    v["capabilities"] = json!(["color", "alert", "events", "camera"]);
-                }),
-                false,
-                Ok(()),
-            ),
-            (
-                "states without color",
-                with(pomodoro(), |v| v["capabilities"] = json!(["run", "alert"])),
-                false,
-                Ok(()),
-            ),
-            // The reader is stricter: links between fields.
-            (
-                "an idle state that does not exist",
-                with(claude_code(), |v| v["idle"] = json!("asleep")),
-                true,
-                Err(invalid("idle")),
-            ),
-            (
-                "a rule toward a state that does not exist",
-                with(claude_code(), |v| {
-                    v["events"]["rules"][2]["state"] = json!("asleep")
-                }),
-                true,
-                Err(invalid("events.rules")),
-            ),
-            (
-                "two states of the same id",
-                with(pomodoro(), |v| v["states"][1]["id"] = json!("work")),
-                true,
-                Err(invalid("states")),
-            ),
-            (
-                "a color beyond the chromaticities, x + y past 1",
-                with(claude_code(), |v| {
-                    v["states"][0]["color"] = json!({ "x": 0.6, "y": 0.5 })
-                }),
-                true,
-                Err(invalid("states")),
-            ),
-        ];
-        for (name, manifest, schema_takes, reader_says) in cases {
-            let id = manifest["id"].as_str().unwrap_or_default().to_owned();
-            assert_eq!(
-                validator.is_valid(&manifest),
-                schema_takes,
-                "the schema, for {name}"
-            );
-            assert_eq!(
-                Manifest::from_value(&manifest, Some(&id)).map(|_| ()),
-                reader_says,
-                "the reader, for {name}"
-            );
         }
     }
 
-    /// The windows bundle the icons that their code names, written out in
-    /// full.
     #[test]
-    fn the_windows_name_every_icon() {
-        let windows = include_str!("../../../src/utils/pluginIcons.ts");
-        for icon in ICONS {
-            assert!(
-                windows.contains(&format!("'i-lucide-{icon}'")),
-                "pluginIcons.ts lacks {icon}"
-            );
+    fn a_plugin_does_only_what_its_manifest_allows() {
+        let state = |state: &str, alert| Notification::State {
+            state: state.into(),
+            key: None,
+            alert,
+        };
+        let loud = with("/capabilities", json!(["alert"])).expect("read");
+        assert_eq!(loud.allows(&state("done", true)), Ok(()));
+        assert_eq!(loud.allows(&Notification::Alert), Ok(()));
+        let unknown = Refusal::State("asleep".into());
+        assert_eq!(loud.allows(&state("asleep", false)), Err(unknown));
+        let quiet = with("/capabilities", json!([])).expect("read");
+        assert_eq!(quiet.allows(&state("done", false)), Ok(()));
+        for alert in [state("done", true), Notification::Alert] {
+            assert_eq!(quiet.allows(&alert), Err(Refusal::Alert));
         }
     }
 
     #[test]
     fn ids_are_short_and_lowercase() {
-        assert!(valid_id("claude-code"));
-        assert!(valid_id("a"));
-        assert!(!valid_id("-claude"));
-        assert!(!valid_id("Claude"));
-        assert!(!valid_id(&"a".repeat(33)));
-        assert!(!valid_id("../x"));
+        for id in ["claude-code", "a", "2fa", &"a".repeat(32)] {
+            assert!(valid_id(id), "{id}");
+        }
+        for id in ["", "-claude", "Claude", "../x", "a/../x", &"a".repeat(33)] {
+            assert!(!valid_id(id), "{id}");
+        }
     }
 
     #[test]
-    fn the_file_on_disk_reads_with_the_line_of_its_error() {
+    fn the_id_is_the_name_of_the_folder() {
         let folder = tempfile::tempdir().expect("folder");
-        let plugin = folder.path().join("claude-code");
-        std::fs::create_dir(&plugin).expect("plugin");
-        assert_eq!(read(&plugin), Err(Reason::Missing));
-        std::fs::write(plugin.join(FILE), "{\n  \"api\": 1,\n  oops\n}").expect("write");
-        assert_eq!(read(&plugin), Err(Reason::Json { line: 3 }));
-        std::fs::write(plugin.join(FILE), [0xff, 0xfe]).expect("write");
-        assert_eq!(read(&plugin), Err(Reason::Json { line: 1 }), "not UTF-8");
-        std::fs::write(plugin.join(FILE), claude_code().to_string()).expect("write");
-        assert_eq!(
-            read(&plugin).map(|manifest| manifest.id),
-            Ok("claude-code".into())
-        );
+        for (name, refusal) in [("claude-code", None), ("other", Some(Reason::Id))] {
+            let plugin = folder.path().join(name);
+            std::fs::create_dir(&plugin).expect("plugin");
+            std::fs::write(plugin.join(FILE), manifest().to_string()).expect("write");
+            assert_eq!(read(&plugin).err(), refusal);
+        }
+    }
+
+    /// Writes docs/plugins/plugin-3.schema.json, whose changes fail the CI.
+    #[test]
+    fn export_bindings_plugin_schema() {
+        const ADDRESS: &str = "https://raw.githubusercontent.com/Oui-Dev/Disled/main/docs/plugins/plugin-3.schema.json";
+        let mut schema = schemars::generate::SchemaSettings::draft07()
+            .into_generator()
+            .into_root_schema_for::<Manifest>()
+            .to_value();
+        schema["$id"] = json!(ADDRESS);
+        // What `Manifest::parse` reads before the other fields.
+        schema["properties"]["$schema"] = json!({
+            "type": "string",
+            "description": "The address of this schema, for the editor."
+        });
+        schema["properties"]["api"] = json!({
+            "const": API,
+            "description": "The version of the plugin API."
+        });
+        let required = schema["required"].as_array_mut().expect("required");
+        required.push(json!("api"));
+        // The links that `Manifest::check` makes and a schema can see.
+        schema["anyOf"] = json!([{ "required": ["run"] }, { "required": ["events"] }]);
+        schema["if"] = json!({
+            "required": ["capabilities"],
+            "properties": { "capabilities": { "contains": { "const": "lamp" } } }
+        });
+        schema["then"] = json!({ "required": ["run"] });
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins");
+        let text = serde_json::to_string_pretty(&schema).expect("schema");
+        std::fs::write(docs.join("plugin-3.schema.json"), text + "\n").expect("write");
     }
 }

@@ -7,35 +7,27 @@
 //! 5 000 files or 100 MiB.
 
 use std::collections::HashMap;
-use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Seek, Write};
+use std::fs::{self, Metadata};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
+use zip::ZipArchive;
+use zip::read::root_dir_common_filter;
 
-use super::manifest::{self, Manifest, Reason};
+use super::manifest::{self, Reason};
 
 const MAX_FILES: usize = 5_000;
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// What the Finder and the Explorer write by themselves in a folder.
+const IGNORED: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
 /// Bytes in lowercase hexadecimal, as the fingerprints and the catalog
 /// write their digests.
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// A link, or on Windows a junction: neither is followed.
-fn is_link(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    metadata.file_type().is_symlink()
 }
 
 /// The digests of the files read before, by path, size and date, so that
@@ -54,9 +46,7 @@ impl Cache {
         {
             return Ok(digest.clone());
         }
-        let mut hasher = Sha256::new();
-        io::copy(&mut File::open(path)?, &mut hasher)?;
-        let digest = hex(&hasher.finalize());
+        let digest = hex(&Sha256::digest(fs::read(path)?));
         self.files
             .insert(path.to_owned(), (metadata.len(), modified, digest.clone()));
         Ok(digest)
@@ -64,8 +54,14 @@ impl Cache {
 }
 
 /// The files of a folder, by their path inside it with `/`.
-fn files(folder: &Path) -> Result<Vec<(String, PathBuf, Metadata)>, Reason> {
-    let mut found = Vec::new();
+struct Files {
+    own: Vec<(String, PathBuf, Metadata)>,
+    ignored: Vec<PathBuf>,
+}
+
+fn files(folder: &Path) -> Result<Files, Reason> {
+    let mut own = Vec::new();
+    let mut ignored = Vec::new();
     let mut pending = vec![(String::new(), folder.to_owned())];
     let mut bytes = 0;
     while let Some((prefix, dir)) = pending.pop() {
@@ -73,28 +69,35 @@ fn files(folder: &Path) -> Result<Vec<(String, PathBuf, Metadata)>, Reason> {
         for entry in entries {
             let entry = entry.map_err(|_| Reason::Io)?;
             let name = entry.file_name().to_string_lossy().into_owned();
+            let ignores = IGNORED.contains(&name.as_str());
             let relative = if prefix.is_empty() {
                 name
             } else {
                 format!("{prefix}/{name}")
             };
             let metadata = fs::symlink_metadata(entry.path()).map_err(|_| Reason::Io)?;
-            if is_link(&metadata) {
+            // A junction of Windows too.
+            if metadata.is_symlink() {
                 return Err(Reason::Link { path: relative });
             }
             if metadata.is_dir() {
                 pending.push((relative, entry.path()));
                 continue;
             }
+            // After the folders: one of such a name holds files that count.
+            if ignores {
+                ignored.push(entry.path());
+                continue;
+            }
             bytes += metadata.len();
-            found.push((relative, entry.path(), metadata));
-            if found.len() > MAX_FILES || bytes > MAX_BYTES {
+            own.push((relative, entry.path(), metadata));
+            if own.len() > MAX_FILES || bytes > MAX_BYTES {
                 return Err(Reason::Size);
             }
         }
     }
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(found)
+    own.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Files { own, ignored })
 }
 
 /// The fingerprint of a plugin: the SHA-256 of one line per file, sorted by
@@ -102,24 +105,17 @@ fn files(folder: &Path) -> Result<Vec<(String, PathBuf, Metadata)>, Reason> {
 /// the content in hexadecimal, and a newline.
 pub fn fingerprint(folder: &Path, cache: &mut Cache) -> Result<String, Reason> {
     let mut list = Sha256::new();
-    for (relative, path, metadata) in files(folder)? {
+    for (relative, path, metadata) in files(folder)?.own {
         let digest = cache.digest(&path, &metadata).map_err(|_| Reason::Io)?;
         list.update(format!("{relative}\0{}\0{digest}\n", metadata.len()));
     }
     Ok(hex(&list.finalize()))
 }
 
-/// A folder name that no plugin can take, for an import under way.
-fn import_folder(plugins: &Path) -> PathBuf {
-    let mut random = [0u8; 8];
-    let _ = getrandom::fill(&mut random);
-    plugins.join(format!(".import-{}", hex(&random)))
-}
-
 /// A plugin that came out of its zip file, in a folder that no plugin can
 /// take until `install`.
 pub struct Unpacked {
-    folder: PathBuf,
+    folder: TempDir,
     id: String,
 }
 
@@ -128,142 +124,76 @@ impl Unpacked {
         &self.id
     }
 
-    /// Holds the plugin `id`, with files whose fingerprint is `expected`.
-    pub fn matches(&self, id: &str, expected: &str) -> bool {
-        self.id == id && fingerprint(&self.folder, &mut Cache::default()).as_deref() == Ok(expected)
-    }
-
-    /// Drops it, leaving the plugins as they were.
-    pub fn discard(self) {
-        let _ = fs::remove_dir_all(&self.folder);
+    pub fn fingerprint(&self) -> Result<String, Reason> {
+        fingerprint(self.folder.path(), &mut Cache::default())
     }
 
     /// Puts the plugin in `plugins/<id>`, in place of the plugin of that id.
+    /// The former one stays when the files cannot move.
     pub fn install(self) -> Result<String, Reason> {
-        let destination = self.folder.with_file_name(&self.id);
-        if destination.exists() {
-            fs::remove_dir_all(&destination).map_err(|_| Reason::Io)?;
+        let unpacked = self.folder.path();
+        let destination = unpacked.with_file_name(&self.id);
+        let former = unpacked.with_extension("former");
+        let replaces = destination.exists();
+        if replaces {
+            fs::rename(&destination, &former).map_err(|_| Reason::Io)?;
         }
-        fs::rename(&self.folder, &destination).map_err(|_| {
-            let _ = fs::remove_dir_all(&self.folder);
-            Reason::Io
-        })?;
+        if fs::rename(unpacked, &destination).is_err() {
+            if replaces {
+                let _ = fs::rename(&former, &destination);
+            }
+            return Err(Reason::Io);
+        }
+        let _ = fs::remove_dir_all(&former);
         Ok(self.id)
     }
 }
 
 /// Unpacks the plugin of a zip file, whose `plugin.json` sits at its root or
-/// in its only folder, after checking every path, and reads its manifest.
+/// in its only folder, and reads its manifest. The files that the fingerprint
+/// ignores stay out, as the approval would not see them.
 pub fn unpack(zip: impl Read + Seek, plugins: &Path) -> Result<Unpacked, Reason> {
-    let mut archive = zip::ZipArchive::new(zip).map_err(|_| Reason::Io)?;
-    // First the names, checked before anything is written.
-    let mut names = Vec::with_capacity(archive.len());
+    let mut archive = ZipArchive::new(zip).map_err(|_| Reason::Io)?;
+    // An entry never gives more than it declares, or the extraction stops.
+    let mut bytes = 0u64;
     for index in 0..archive.len() {
-        let entry = archive.by_index(index).map_err(|_| Reason::Io)?;
-        let raw = entry
-            .name()
-            .map(|name| name.into_owned())
-            .unwrap_or_default();
-        let Some(path) = entry.enclosed_name() else {
-            return Err(Reason::Path { path: raw });
-        };
+        let entry = archive.by_index_raw(index).map_err(|_| Reason::Io)?;
         if entry.is_symlink() {
-            return Err(Reason::Link { path: raw });
+            let path = entry.name().map(|name| name.into_owned());
+            return Err(Reason::Link {
+                path: path.unwrap_or_default(),
+            });
         }
-        names.push((path, entry.is_dir()));
+        bytes = bytes.saturating_add(entry.size());
     }
-    if names.iter().filter(|(_, dir)| !dir).count() > MAX_FILES {
+    if archive.len() > MAX_FILES || bytes > MAX_BYTES {
         return Err(Reason::Size);
     }
-    let root = root(&names)?;
-
-    let target = import_folder(plugins);
-    let extracted = extract(&mut archive, &names, &root, &target)
-        .and_then(|()| Manifest::from_value(&manifest::read_json(&target)?, None));
-    match extracted {
-        Ok(manifest) => Ok(Unpacked {
-            folder: target,
-            id: manifest.id,
-        }),
-        Err(reason) => {
-            let _ = fs::remove_dir_all(&target);
-            Err(reason)
-        }
+    let folder = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(plugins)
+        .map_err(|_| Reason::Io)?;
+    archive
+        .extract_unwrapped_root_dir(folder.path(), root_dir_common_filter)
+        .map_err(|_| Reason::Io)?;
+    let _ = fs::remove_dir_all(folder.path().join("__MACOSX"));
+    for path in files(folder.path())?.ignored {
+        fs::remove_file(path).map_err(|_| Reason::Io)?;
     }
-}
-
-/// Where `plugin.json` is: at the root, or in the one folder that holds
-/// everything.
-fn root(names: &[(PathBuf, bool)]) -> Result<PathBuf, Reason> {
-    let manifest = Path::new(manifest::FILE);
-    if names.iter().any(|(path, dir)| !dir && path == manifest) {
-        return Ok(PathBuf::new());
-    }
-    let mut tops = names
-        .iter()
-        .filter_map(|(path, _)| path.components().next())
-        .map(|top| PathBuf::from(top.as_os_str()));
-    let first = tops.next().ok_or(Reason::Missing)?;
-    let single = tops.all(|top| top == first);
-    if single
-        && names
-            .iter()
-            .any(|(path, dir)| !dir && *path == first.join(manifest))
-    {
-        Ok(first)
-    } else {
-        Err(Reason::Missing)
-    }
-}
-
-fn extract<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<R>,
-    names: &[(PathBuf, bool)],
-    root: &Path,
-    target: &Path,
-) -> Result<(), Reason> {
-    fs::create_dir_all(target).map_err(|_| Reason::Io)?;
-    let mut bytes = 0;
-    for (index, (path, dir)) in names.iter().enumerate() {
-        let Ok(inside) = path.strip_prefix(root) else {
-            continue;
-        };
-        if inside.as_os_str().is_empty() {
-            continue;
-        }
-        let destination = target.join(inside);
-        if *dir {
-            fs::create_dir_all(&destination).map_err(|_| Reason::Io)?;
-            continue;
-        }
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent).map_err(|_| Reason::Io)?;
-        }
-        let mut entry = archive.by_index(index).map_err(|_| Reason::Io)?;
-        let mut file = File::create(&destination).map_err(|_| Reason::Io)?;
-        // The sizes count while the files come out, whatever the archive
-        // says of them.
-        let left = MAX_BYTES - bytes;
-        let copied =
-            io::copy(&mut (&mut entry).take(left + 1), &mut file).map_err(|_| Reason::Io)?;
-        bytes += copied;
-        if bytes > MAX_BYTES {
-            return Err(Reason::Size);
-        }
-        file.flush().map_err(|_| Reason::Io)?;
-    }
-    Ok(())
+    let id = manifest::read_any(folder.path())?.id.to_string();
+    Ok(Unpacked { folder, id })
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::fs::File;
+    use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
 
     const MANIFEST: &str = r#"{
-        "api": 2, "id": "demo", "name": "Demo", "version": "1.0.0", "author": "test",
-        "description": "A test plugin.", "capabilities": ["run"],
+        "api": 3, "id": "demo", "name": "Demo", "version": "1.0.0", "author": "test",
+        "description": "A test plugin.",
         "run": { "default": ["demo"] }
     }"#;
 
@@ -275,86 +205,66 @@ pub(super) mod tests {
         fs::write(path, text).expect("write");
     }
 
-    /// Writes a file again, a little later. The cache knows a file by its
-    /// size and its date, and a rewrite within one tick of the file
-    /// system's clock keeps the date, as on the Windows runners of the CI.
-    fn rewrite(path: &Path, text: &str) {
-        let before = fs::metadata(path).and_then(|m| m.modified()).expect("date");
-        write(path, text);
-        File::options()
-            .write(true)
-            .open(path)
-            .and_then(|file| file.set_modified(before + std::time::Duration::from_secs(2)))
-            .expect("date");
-    }
-
     #[test]
     fn the_fingerprint_follows_every_file_and_only_them() {
         let folder = tempfile::tempdir().expect("folder");
-        let plugin = folder.path().join("demo");
-        write(&plugin.join("plugin.json"), MANIFEST);
-        write(&plugin.join("lib/index.js"), "console.log(1)");
+        let index = folder.path().join("lib/index.js");
+        write(&index, "console.log(1)");
         let mut cache = Cache::default();
-        let first = fingerprint(&plugin, &mut cache).expect("fingerprint");
-        assert_eq!(first.len(), 64);
-        // The same files give the same fingerprint, with or without the cache.
-        assert_eq!(
-            fingerprint(&plugin, &mut Cache::default()),
-            Ok(first.clone())
-        );
-        rewrite(&plugin.join("lib/index.js"), "console.log(2)");
-        let changed = fingerprint(&plugin, &mut cache).expect("fingerprint");
+        let mut now = || fingerprint(folder.path(), &mut cache).expect("fingerprint");
+        let first = now();
+        write(&index, "console.log(2)");
+        // The cache knows a file by its size and its date.
+        let later = SystemTime::now() + std::time::Duration::from_secs(2);
+        let file = File::options().write(true).open(&index).expect("file");
+        file.set_modified(later).expect("date");
+        let changed = now();
         assert_ne!(changed, first);
-        rewrite(&plugin.join("lib/index.js"), "console.log(1)");
-        write(&plugin.join("extra.txt"), "");
-        assert_ne!(fingerprint(&plugin, &mut cache), Ok(first));
+        write(&folder.path().join("lib/.DS_Store"), "x");
+        assert_eq!(now(), changed);
+        write(&folder.path().join("Thumbs.db/run.js"), "");
+        assert_ne!(now(), changed);
     }
 
-    /// The lines that docs/plugins/README.md#approval gives.
+    /// The approvals keep this fingerprint: an app that computed it another
+    /// way would ask for every approval again.
     #[test]
-    fn the_fingerprint_has_the_lines_of_the_plugin_docs() {
-        let folder = tempfile::tempdir().expect("folder");
-        write(&folder.path().join("b.txt"), "b");
-        write(&folder.path().join("a/c.txt"), "");
-        let digest = |bytes: &[u8]| hex(&Sha256::digest(bytes));
-        let lines = format!(
-            "a/c.txt\x000\x00{}\nb.txt\x001\x00{}\n",
-            digest(b""),
-            digest(b"b")
-        );
-        assert_eq!(
-            fingerprint(folder.path(), &mut Cache::default()),
-            Ok(digest(lines.as_bytes()))
-        );
-    }
-
-    /// The vector that the catalog of plugins checks its own fingerprints
-    /// with (Disled-plugins, scripts/lib.test.mjs): the index that it signs
-    /// gives the fingerprints that the approval computes here.
-    #[test]
-    fn the_catalog_computes_the_same_fingerprints() {
+    fn the_fingerprint_of_the_approvals_does_not_change() {
         let folder = tempfile::tempdir().expect("folder");
         write(&folder.path().join("LICENSE"), "MIT\n");
         write(&folder.path().join("plugin.json"), "{\"api\":1}\n");
         write(
-            &folder.path().join("src/index.js"),
+            &folder.path().join("lib/index.js"),
             "console.log(\"hello\");\n",
         );
         assert_eq!(
             fingerprint(folder.path(), &mut Cache::default()).as_deref(),
-            Ok("ef3eb752bc5272b03e048c7b0967d67b4598f2fdd874635d73929dc1a9f8390a")
+            Ok("87ba567ac6caa0efbc309eb0bc6db84b5d168f9be1c3462bd03cf8f2520d598a")
         );
     }
 
-    #[cfg(unix)]
+    /// A junction on Windows, where a link wants a privilege.
     #[test]
     fn a_link_is_refused() {
         let folder = tempfile::tempdir().expect("folder");
-        write(&folder.path().join("plugin.json"), MANIFEST);
-        std::os::unix::fs::symlink("/etc/passwd", folder.path().join("x")).expect("link");
+        let (plugin, outside) = (folder.path().join("demo"), folder.path().join("outside"));
+        fs::create_dir(&plugin).expect("plugin");
+        fs::create_dir(&outside).expect("outside");
+        // A name that the fingerprint ignores hides no link.
+        let link = plugin.join("Thumbs.db");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).expect("link");
+        #[cfg(windows)]
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &outside])
+            .output()
+            .expect("junction");
         assert_eq!(
-            fingerprint(folder.path(), &mut Cache::default()),
-            Err(Reason::Link { path: "x".into() })
+            fingerprint(&plugin, &mut Cache::default()),
+            Err(Reason::Link {
+                path: "Thumbs.db".into()
+            })
         );
     }
 
@@ -378,74 +288,95 @@ pub(super) mod tests {
     #[test]
     fn a_zip_imports_from_its_root_or_its_one_folder() {
         let folder = tempfile::tempdir().expect("folder");
-        let plugins = folder.path().join("plugins");
-        fs::create_dir(&plugins).expect("plugins");
+        let demo = folder.path().join("demo");
         let root = zip(&[("plugin.json", MANIFEST), ("lib/index.js", "1")]);
-        assert_eq!(import(root, &plugins), Ok("demo".into()));
-        assert!(plugins.join("demo/lib/index.js").is_file());
+        assert_eq!(import(root, folder.path()), Ok("demo".into()));
+        assert!(demo.join("lib/index.js").is_file());
 
         let one_folder = zip(&[
             ("demo-1.0.0/plugin.json", MANIFEST),
             ("demo-1.0.0/index.js", "2"),
         ]);
-        assert_eq!(import(one_folder, &plugins), Ok("demo".into()));
+        assert_eq!(import(one_folder, folder.path()), Ok("demo".into()));
         // The new version took the place of the old one.
-        assert!(plugins.join("demo/index.js").is_file());
-        assert!(!plugins.join("demo/lib").exists());
+        assert!(demo.join("index.js").is_file());
+        assert!(!demo.join("lib").exists());
         // Nothing of the imports stays behind.
-        let left: Vec<_> = fs::read_dir(&plugins)
-            .expect("plugins")
-            .map(|entry| entry.expect("entry").file_name())
-            .collect();
-        assert_eq!(left, ["demo"]);
+        assert_eq!(fs::read_dir(folder.path()).expect("plugins").count(), 1);
+    }
+
+    /// Node runs `desktop.ini` as it runs `index.js`.
+    #[test]
+    fn a_zip_brings_no_file_that_the_fingerprint_ignores() {
+        let folder = tempfile::tempdir().expect("folder");
+        let files = zip(&[("plugin.json", MANIFEST), ("lib/desktop.ini", "run()")]);
+        assert_eq!(import(files, folder.path()), Ok("demo".into()));
+        assert!(!folder.path().join("demo/lib/desktop.ini").exists());
+    }
+
+    fn bomb(bytes: u64) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new_stream(Vec::new());
+        writer
+            .start_file("big", SimpleFileOptions::default())
+            .expect("entry");
+        io::copy(&mut io::repeat(0).take(bytes), &mut writer).expect("content");
+        writer.finish().expect("finish").into_inner()
     }
 
     #[test]
-    fn a_path_out_of_the_folder_is_refused_before_anything_is_written() {
-        let folder = tempfile::tempdir().expect("folder");
-        let plugins = folder.path().join("plugins");
-        fs::create_dir(&plugins).expect("plugins");
-        let evil = zip(&[("plugin.json", MANIFEST), ("../x", "pwned")]);
-        assert_eq!(
-            import(evil, &plugins),
-            Err(Reason::Path {
-                path: "../x".into()
-            })
-        );
-        assert!(!folder.path().join("x").exists());
-        assert_eq!(fs::read_dir(&plugins).expect("plugins").count(), 0);
-    }
+    fn a_refused_zip_leaves_nothing() {
+        let mut link = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        link.add_symlink("link", "/etc/passwd", SimpleFileOptions::default())
+            .expect("link");
+        let link = link.finish().expect("finish").into_inner();
+        // A central directory that lies about the size of its entry.
+        let says = |bytes: u32| {
+            let mut lie = bomb(5_000_000);
+            let size = lie
+                .windows(4)
+                .rposition(|at| at == 5_000_000u32.to_le_bytes())
+                .expect("size");
+            lie[size..size + 4].copy_from_slice(&bytes.to_le_bytes());
+            lie
+        };
 
-    #[test]
-    fn a_zip_without_a_manifest_or_with_a_broken_one_leaves_nothing() {
-        let folder = tempfile::tempdir().expect("folder");
-        let plugins = folder.path().join("plugins");
-        fs::create_dir(&plugins).expect("plugins");
-        let two_folders = zip(&[("a/plugin.json", MANIFEST), ("b/plugin.json", MANIFEST)]);
-        assert_eq!(import(two_folders, &plugins), Err(Reason::Missing));
-        assert_eq!(import(b"not a zip".to_vec(), &plugins), Err(Reason::Io));
-        let broken = zip(&[("plugin.json", "{ \"api\": 2 }")]);
-        assert_eq!(
-            import(broken, &plugins),
-            Err(Reason::Field { field: "id".into() })
-        );
-        assert_eq!(fs::read_dir(&plugins).expect("plugins").count(), 0);
-    }
-
-    #[test]
-    fn an_unpacked_plugin_matches_only_its_id_and_its_files() {
-        let folder = tempfile::tempdir().expect("folder");
-        let files = [("plugin.json", MANIFEST), ("index.js", "1")];
-        // The fingerprint of the same files, as the index of the catalog
-        // gives it.
-        let reference = folder.path().join("reference");
-        for (name, text) in files {
-            write(&reference.join(name), text);
+        for (name, zip, reason) in [
+            (
+                "a path out of the folder",
+                zip(&[("plugin.json", MANIFEST), ("../x", "pwned")]),
+                Reason::Io,
+            ),
+            (
+                "a link",
+                link,
+                Reason::Link {
+                    path: "link".into(),
+                },
+            ),
+            ("too large", says(MAX_BYTES as u32 + 1), Reason::Size),
+            ("larger than it says", says(100), Reason::Io),
+            (
+                "two folders",
+                zip(&[("a/plugin.json", MANIFEST), ("b/plugin.json", MANIFEST)]),
+                Reason::Missing,
+            ),
+        ] {
+            let plugins = tempfile::tempdir().expect("plugins");
+            assert_eq!(import(zip, plugins.path()), Err(reason), "{name}");
+            let left = fs::read_dir(plugins.path()).expect("plugins").count();
+            assert_eq!(left, 0, "{name}");
         }
-        let expected = fingerprint(&reference, &mut Cache::default()).expect("fingerprint");
-        let unpacked = unpack(Cursor::new(zip(&files)), folder.path()).expect("unpacked");
-        assert!(unpacked.matches("demo", &expected));
-        assert!(!unpacked.matches("other", &expected));
-        assert!(!unpacked.matches("demo", &"0".repeat(64)));
+    }
+
+    #[test]
+    fn an_install_that_fails_leaves_the_former_plugin() {
+        let folder = tempfile::tempdir().expect("folder");
+        let former = folder.path().join("demo/former.js");
+        write(&former, "1");
+        let files = Cursor::new(zip(&[("plugin.json", MANIFEST)]));
+        let unpacked = unpack(files, folder.path()).expect("unpacked");
+        fs::remove_dir_all(unpacked.folder.path()).expect("removed");
+        assert_eq!(unpacked.install(), Err(Reason::Io));
+        assert!(former.is_file());
     }
 }

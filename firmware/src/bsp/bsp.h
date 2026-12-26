@@ -13,6 +13,8 @@
 
 #include "disled_types.h"
 
+#define BOARD_REVISION 4u /* pcb 1.0.0, as INFO gives it */
+
 /* Call at the start of main(), after bsp_stack_paint(). The LED pins keep
  * their reset state (inputs, the gate pull-downs hold the LED off) until the
  * LED driver takes them. */
@@ -24,9 +26,6 @@ reset_cause_t bsp_reset_cause(void);
 /* False if the crystal did not start: the chip then runs on its internal
  * oscillator, too inaccurate for USB. */
 bool bsp_crystal_ok(void);
-
-/* Clock of the timers on APB1 (TIM2..TIM4), in Hz. */
-uint32_t bsp_apb1_timer_clock_hz(void);
 
 /* Stack use: fills the free stack with a pattern (first thing in main),
  * then reports how many bytes were never touched since (the smallest

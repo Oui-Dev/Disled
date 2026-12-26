@@ -36,13 +36,14 @@ typedef struct {
 #define LAMP_FIELD_TOUCH_MODE      0x10u
 #define LAMP_FIELD_ALL             0x1Fu
 
+/* The body of SET_STATE, on the wire as it is (protocol.h). */
 typedef struct {
     uint8_t fields; /* LAMP_FIELD_* bits: which members below apply */
-    bool on;
-    uint8_t color; /* palette slot */
-    brightness_mode_t brightness_mode;
+    uint8_t on;     /* 0 or 1 */
+    uint8_t color;  /* palette slot */
+    uint8_t brightness_mode;
     uint8_t manual_level;
-    touch_mode_t touch_mode;
+    uint8_t touch_mode;
 } lamp_request_t;
 
 /* Power-up state: on, green, automatic brightness, normal touch. */
@@ -69,8 +70,7 @@ bool lamp_request_is_valid(const lamp_request_t *request);
 
 bool lamp_state_equal(const lamp_state_t *a, const lamp_state_t *b);
 
-/* Applies a valid request atomically and returns true if the state changed.
- * An invalid request changes nothing and returns false. */
+/* Applies a valid request. Returns true if the state changed. */
 bool lamp_fsm_apply(lamp_state_t *state, const lamp_request_t *request);
 
 #endif /* DISLED_LAMP_FSM_H */

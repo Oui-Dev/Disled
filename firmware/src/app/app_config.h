@@ -9,7 +9,6 @@
 #ifndef DISLED_APP_CONFIG_H
 #define DISLED_APP_CONFIG_H
 
-#include "auto_off.h"
 #include "brightness.h"
 #include "color.h"
 #include "drivers/tkey.h"
@@ -20,23 +19,16 @@
 #include "self_test.h"
 #include "touch_detector.h"
 
-/* LED PWM: above 20 kHz no audible capacitor whine. TIM3 runs at 72 MHz
- * (bsp.c), so a period has 3600 ticks; the dithering splits each into
- * sixteenths for the very dim evening levels. */
-#define APP_PWM_FREQUENCY_HZ 20000u
 #define APP_LED_FADE_MS      300u
 #define APP_OUTPUT_PERIOD_MS 10u
-/* Timer ticks per PWM period that the light tables were measured at. */
-#define APP_LED_CAL_PERIOD 3600u
 /* Level 1 % shows 3 % of perceived brightness, and the levels above spread up
  * to 100 % (color_level_shown). Lower, the pulses of a channel fall to the
  * few ticks where the light tables are least sure and differ from board to
  * board (note N4 in hardware/README.md). */
 #define APP_LED_FLOOR_PERMILLE 30u
 
-/* Light sensor: the task polls, and reads once per integration
- * (drivers/veml7700.h). */
-#define APP_ALS_PERIOD_MS      100u
+/* Light sensor, read once per integration (drivers/veml7700.h). */
+#define APP_ALS_ERROR_DELAY_MS 100u  /* after a failed reading, before the next */
 #define APP_ALS_MAX_ERRORS     5u    /* consecutive failures before giving up */
 #define APP_ALS_RETRY_MS       5000u /* then retry the sensor this often */
 #define APP_ALS_FIRST_RETRY_MS 200u  /* sooner at start-up, in case it was still booting */
@@ -64,6 +56,13 @@
 #define APP_ALERT_DEFAULT_COUNT     3u
 #define APP_ALERT_DEFAULT_PERIOD_MS 1500u
 
+/* Auto-off after 2 h without a host or a touch: a color set on the lid lasts
+ * through a long meeting, and a lamp left on a monitor whose laptop went
+ * home goes dark early in the evening. The warning is the breath of the
+ * app's alerts, ten times over: 15 s to notice it and touch the lid. */
+#define APP_AUTO_OFF_WAIT_MS (2u * 60u * 60u * 1000u)
+#define APP_AUTO_OFF_BREATHS 10u
+
 /* Power-only touch falls back to normal after this long without a command.
  * In that mode, the app sends a SET_STATE of the touch mode alone every 3 s. */
 #define APP_HOST_SILENCE_MS 10000u
@@ -73,16 +72,16 @@ extern const touch_config_t app_touch_config;
 extern const brightness_config_t app_brightness_config;
 /* Each built-in color as LED drive (led_cal.h), its largest channel at
  * COLOR_LINEAR_MAX, with the chromaticity of that drive. */
-extern const palette_builtin_t app_builtin_colors[LAMP_COLOR_COUNT];
+extern const palette_color_t app_builtin_colors[LAMP_COLOR_COUNT];
 extern const power_config_t app_power_config;
 /* The LED calibration (led_cal.h): chromaticity to LED light, then light to
  * duty. */
 extern const led_color_cal_t app_led_color_cal;
 extern const led_light_cal_t app_led_light_cal[LED_CHANNEL_COUNT];
+extern const led_output_config_t app_led_output_config;
 /* The chromaticities of the red, green and blue LEDs: the gamut of the
  * calibration, which GAMUT tells the host. */
 extern const xy16_t app_led_gamut[LED_CHANNEL_COUNT];
 extern const self_test_config_t app_self_test_config;
-extern const auto_off_config_t app_auto_off_config;
 
 #endif /* DISLED_APP_CONFIG_H */

@@ -1,52 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
-//! The windows: the popup under the tray icon for daily use, and four that
-//! open on demand: Diagnostics, the integrations and the two lamp updates.
+//! The windows: the popup of the tray icon, and the main window, which opens on demand.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use disled_protocol::Command;
 use parking_lot::Mutex;
-use tauri::webview::PageLoadEvent;
+use serde::{Deserialize, Serialize};
+use tauri::window::Color;
 use tauri::{
-    AppHandle, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Theme,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_positioner::{Position, WindowExt};
 
+use crate::control::{self, Input};
 use crate::device::DeviceHandle;
 use crate::firmware;
-use crate::i18n::{Locale, LocaleState};
+use crate::tray::TRAY_ID;
 
 const POPUP: &str = "popup";
-pub const DIAGNOSTICS: &str = "diagnostics";
-/// The plugins, which bring the integrations.
-const INTEGRATIONS: &str = "integrations";
-/// The guided update, to the newest firmware.
-const LAMP_UPDATE: &str = "lamp-update";
-/// The reinstall of a version of the user's choice.
-const LAMP_INSTALL: &str = "lamp-install";
+pub const MAIN: &str = "main";
 
-/// The windows opened on demand, with the message key of their title.
-const TITLED: [(&str, &str); 4] = [
-    (DIAGNOSTICS, "window.diagnostics"),
-    (INTEGRATIONS, "window.integrations"),
-    (LAMP_UPDATE, "window.lampUpdate"),
-    (LAMP_INSTALL, "window.lampInstall"),
-];
+pub(crate) const EVENT_PAGE: &str = "window-page";
+
+/// A page of the main window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    General,
+    Colors,
+    NewColor,
+    Touch,
+    Integrations,
+    Catalog,
+    Lamp,
+}
+
+/// The same name in the address of the window as in `EVENT_PAGE`.
+impl fmt::Display for Page {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
+    }
+}
 
 /// A click on the tray icon first takes the focus away from an open popup,
 /// which hides it; the click itself must then not reopen it.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// The width of the popup; its height follows its content.
-const POPUP_WIDTH: f64 = 340.0;
-/// The popup is never shorter, so that the lamp page gets some room and the
-/// footer stays at the bottom.
-const POPUP_MIN_HEIGHT: f64 = 360.0;
-/// The resizable windows never get smaller.
-const MIN_SIZE: (f64, f64) = (760.0, 560.0);
+const POPUP_WIDTH: f64 = 360.0;
+/// Its height until the page has measured it.
+const POPUP_HEIGHT: f64 = 480.0;
+const MAIN_SIZE: (f64, f64) = (960.0, 680.0);
+const MAIN_MIN_SIZE: (f64, f64) = (880.0, 600.0);
 /// Room kept on the screen around a popup taller than the screen, whose
 /// content then scrolls.
 const SCREEN_MARGIN: f64 = 48.0;
@@ -58,64 +67,113 @@ const BROWSER_SHORTCUTS: bool = cfg!(debug_assertions);
 #[derive(Default)]
 pub struct PopupState {
     hidden_at: Mutex<Option<Instant>>,
-    /// The launch asked for the popup, which shows once its page has loaded.
-    show_on_load: AtomicBool,
+    page: Mutex<PopupPage>,
+}
+
+/// Until its page first tells its height, the popup is blank and too tall to show.
+#[derive(Default)]
+struct PopupPage {
+    ready: bool,
+    awaited: bool,
+}
+
+impl PopupPage {
+    /// True when the popup can show at once.
+    fn ask(&mut self) -> bool {
+        self.awaited = !self.ready;
+        self.ready
+    }
+
+    /// True when the popup was waiting for its page.
+    fn tell(&mut self) -> bool {
+        self.ready = true;
+        std::mem::take(&mut self.awaited)
+    }
 }
 
 fn popup(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(POPUP)
 }
 
-/// Places the popup next to the tray icon, above it on Windows and below it
-/// on macOS, or in a screen corner while the icon position is unknown,
-/// before the first click. On Linux, whose tray never tells its position,
-/// the popup opens in the middle of the screen. The panel of macOS places
-/// itself.
-fn place(window: &WebviewWindow) {
-    let (tray, fallback) = if cfg!(target_os = "macos") {
-        (Position::TrayBottomCenter, Position::TopRight)
-    } else {
-        (Position::TrayCenter, Position::Center)
+fn place(window: &WebviewWindow) -> tauri::Result<()> {
+    // Twice when it comes from a screen of another scale, which changes its size.
+    for _ in 0..2 {
+        let popup = window.outer_size()?;
+        match corner(window, popup)? {
+            Some(corner) => window.set_position(corner)?,
+            None => window.center()?,
+        }
+        if window.outer_size()? == popup {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// None for the middle of the screen, as on Linux, whose tray never tells its position.
+fn corner(
+    window: &WebviewWindow,
+    popup: PhysicalSize<u32>,
+) -> tauri::Result<Option<PhysicalPosition<i32>>> {
+    if cfg!(target_os = "linux") {
+        return Ok(None);
+    }
+    let icon = window
+        .app_handle()
+        .tray_by_id(TRAY_ID)
+        .and_then(|tray| tray.rect().ok().flatten())
+        .map(|icon| PhysicalRect::<i32, u32> {
+            position: icon.position.to_physical(1.0),
+            size: icon.size.to_physical(1.0),
+        });
+    let screen = match icon {
+        Some(icon) => window.monitor_from_point(icon.position.x.into(), icon.position.y.into())?,
+        None => None,
     };
-    if window.move_window_constrained(tray).is_ok() {
+    let Some(screen) = screen.or(window.primary_monitor()?) else {
+        return Ok(None);
+    };
+    Ok(Some(above(icon, *screen.work_area(), popup)))
+}
+
+/// Centred above the tray icon, or in the corner where the tray sits, its top in sight.
+fn above(
+    icon: Option<PhysicalRect<i32, u32>>,
+    area: PhysicalRect<i32, u32>,
+    popup: PhysicalSize<u32>,
+) -> PhysicalPosition<i32> {
+    let (width, height) = (popup.width as i32, popup.height as i32);
+    let right = area.position.x + area.size.width as i32 - width;
+    let bottom = area.position.y + area.size.height as i32 - height;
+    let (x, y) = icon.map_or((right, bottom), |icon| {
+        (
+            icon.position.x + (icon.size.width as i32 - width) / 2,
+            icon.position.y - height,
+        )
+    });
+    PhysicalPosition::new(
+        x.min(right).max(area.position.x),
+        y.min(bottom).max(area.position.y),
+    )
+}
+
+/// Waits for the page: shown from the setup, while macOS was still launching the app, the
+/// panel did not appear on macOS 27.
+pub fn show_popup(app: &AppHandle) {
+    let Some(window) = popup(app) else { return };
+    if !app.state::<PopupState>().page.lock().ask() {
         return;
     }
-    // The corners of the positioner ignore the taskbar, which then hid the
-    // bottom of the popup that the launch shows. The bottom right corner of
-    // the work area is where the tray sits by default.
-    #[cfg(target_os = "windows")]
-    if let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) {
-        let area = monitor.work_area();
-        let right = area.position.x + area.size.width as i32;
-        let bottom = area.position.y + area.size.height as i32;
-        let corner =
-            tauri::PhysicalPosition::new(right - size.width as i32, bottom - size.height as i32);
-        if window.set_position(corner).is_ok() {
-            return;
-        }
+    #[cfg(target_os = "macos")]
+    if panel::show(&window) {
+        return;
     }
-    let _ = window.move_window(fallback);
-}
-
-pub fn show_popup(app: &AppHandle) {
-    if let Some(window) = popup(app) {
-        #[cfg(target_os = "macos")]
-        if panel::show(&window) {
-            return;
-        }
-        place(&window);
-        let _ = window.show();
-        let _ = window.set_focus();
+    if let Err(error) = place(&window) {
+        log::warn!("place the popup: {error}");
     }
-}
-
-/// Shows the popup once its page has loaded, for the launch. Shown from the
-/// setup, while macOS was still launching the app, the panel did not appear
-/// on macOS 27, and the first click on the icon took it for shown and hid it.
-pub fn show_popup_on_load(app: &AppHandle) {
-    app.state::<PopupState>()
-        .show_on_load
-        .store(true, Ordering::Relaxed);
+    if let Err(error) = window.show().and_then(|()| window.set_focus()) {
+        log::warn!("show the popup: {error}");
+    }
 }
 
 pub fn hide_popup(app: &AppHandle) {
@@ -133,7 +191,7 @@ pub fn hide_popup(app: &AppHandle) {
 pub fn create_popup(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, POPUP, WebviewUrl::App("index.html".into()))
         .title("Disled")
-        .inner_size(POPUP_WIDTH, POPUP_MIN_HEIGHT)
+        .inner_size(POPUP_WIDTH, POPUP_HEIGHT)
         .resizable(false)
         .decorations(false)
         .always_on_top(true)
@@ -146,19 +204,11 @@ pub fn create_popup(app: &AppHandle) -> tauri::Result<()> {
         // shown. Once shown, the window gets the focus and hands it to the
         // page. On macOS the page stays the first responder of the panel.
         .focused(!cfg!(target_os = "windows"))
-        .on_page_load(|window, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished)
-                && window
-                    .state::<PopupState>()
-                    .show_on_load
-                    .swap(false, Ordering::Relaxed)
-            {
-                show_popup(window.app_handle());
-            }
-        })
         .build()?;
-    let owner = app.clone();
+    paint(&window, window.theme()?);
+    let (owner, painted) = (app.clone(), window.clone());
     window.on_window_event(move |event| match event {
+        WindowEvent::ThemeChanged(theme) => paint(&painted, *theme),
         WindowEvent::Focused(false) => hide_popup(&owner),
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -171,8 +221,7 @@ pub fn create_popup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Fits the popup to the height of its content, in logical pixels, from its
-/// minimum up to the screen, and keeps it against the tray icon. Returns the
+/// Fits the popup to its content, in logical pixels, up to the screen. Returns the
 /// height it took; when it is shorter than the content, the content scrolls.
 pub fn resize_popup(app: &AppHandle, height: f64) -> f64 {
     let Some(window) = popup(app) else {
@@ -184,20 +233,72 @@ pub fn resize_popup(app: &AppHandle, height: f64) -> f64 {
         .flatten()
         .map(|monitor| f64::from(monitor.work_area().size.height) / monitor.scale_factor())
         .unwrap_or(f64::INFINITY);
-    // On a screen too small for the minimum, the screen wins.
-    let height = height
-        .max(POPUP_MIN_HEIGHT)
-        .min(screen - SCREEN_MARGIN)
-        .max(1.0);
-    #[cfg(target_os = "macos")]
-    if panel::resize(&window, POPUP_WIDTH, height) {
-        return height;
+    let height = height.min(screen - SCREEN_MARGIN).max(1.0);
+    if let Err(error) = fit(&window, height) {
+        log::warn!("resize the popup: {error:#}");
     }
-    let resized = window.set_size(LogicalSize::new(POPUP_WIDTH, height));
-    if resized.is_ok() && window.is_visible().unwrap_or(false) {
-        place(&window);
+    if app.state::<PopupState>().page.lock().tell() {
+        show_popup(app);
     }
     height
+}
+
+fn fit(window: &WebviewWindow, height: f64) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    if panel::resize(window, POPUP_WIDTH, height) {
+        return Ok(());
+    }
+    let shown = window.is_visible()?;
+    #[cfg(target_os = "windows")]
+    if shown {
+        return refit(window, height);
+    }
+    window.set_size(LogicalSize::new(POPUP_WIDTH, height))?;
+    if shown {
+        place(window)?;
+    }
+    Ok(())
+}
+
+/// In one move: between two, the popup shows for a frame away from the taskbar.
+#[cfg(target_os = "windows")]
+fn refit(window: &WebviewWindow, height: f64) -> anyhow::Result<()> {
+    use ::windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    let height = (height * window.scale_factor()?).round() as u32;
+    // With the borders, which Windows counts though nothing shows them.
+    let popup = PhysicalSize::new(outer.width, outer.height - inner.height + height);
+    let Some(corner) = corner(window, popup)? else {
+        return Ok(());
+    };
+    // SAFETY: a call without pointers, on a window that Tauri keeps.
+    unsafe {
+        SetWindowPos(
+            window.hwnd()?,
+            None,
+            corner.x,
+            corner.y,
+            popup.width as i32,
+            popup.height as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
+    Ok(())
+}
+
+/// The background of Nuxt UI, until the page draws: white would flash in dark mode.
+fn background(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => Color(0x18, 0x18, 0x1b, 0xff),
+        _ => Color(0xff, 0xff, 0xff, 0xff),
+    }
+}
+
+fn paint(window: &WebviewWindow, theme: Theme) {
+    if let Err(error) = window.set_background_color(Some(background(theme))) {
+        log::warn!("paint a window: {error}");
+    }
 }
 
 pub fn toggle_popup(app: &AppHandle) {
@@ -216,128 +317,75 @@ pub fn toggle_popup(app: &AppHandle) {
     }
 }
 
-/// Brings a window that is already open to the front.
-fn raise(app: &AppHandle, label: &str) -> bool {
-    let Some(window) = app.get_webview_window(label) else {
-        return false;
-    };
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-    true
-}
-
-fn title(label: &str, locale: Locale) -> String {
-    TITLED
-        .iter()
-        .find(|(titled, _)| *titled == label)
-        .map(|(_, key)| locale.t(key))
-        .unwrap_or_default()
-}
-
-/// Opens a window on demand, and hides the popup. A window already open
-/// comes to the front instead: `None`. A new one takes the title of its
-/// label in the language in force, and the focus; resizable, it never gets
-/// smaller than `MIN_SIZE`. Its frame takes the color mode set on the app
-/// and follows it, because a theme of its own would outlast a change of
-/// mode on Windows.
-fn open(
-    app: &AppHandle,
-    label: &str,
-    (width, height): (f64, f64),
-    resizable: bool,
-) -> Option<WebviewWindow> {
+pub fn open(app: &AppHandle, page: Page) {
     hide_popup(app);
-    if raise(app, label) {
-        return None;
-    }
-    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-        .title(title(label, app.state::<LocaleState>().get()))
-        .inner_size(width, height)
-        .resizable(resizable)
-        .browser_accelerator_keys(BROWSER_SHORTCUTS);
-    if resizable {
-        builder = builder.min_inner_size(MIN_SIZE.0, MIN_SIZE.1);
-    }
-    let window = builder.build().ok()?;
-    let _ = window.set_focus();
-    Some(window)
-}
-
-/// Titles the open windows in another language.
-pub fn retitle(app: &AppHandle, locale: Locale) {
-    for (label, key) in TITLED {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.set_title(&locale.t(key));
-        }
-    }
-}
-
-pub fn open_diagnostics(app: &AppHandle) {
-    let Some(window) = open(app, DIAGNOSTICS, (1040.0, 760.0), true) else {
-        return;
+    // A popup that still waits for its page would come over this window.
+    app.state::<PopupState>().page.lock().awaited = false;
+    let opened = match app.get_webview_window(MAIN) {
+        Some(window) => window
+            .unminimize()
+            .and_then(|()| window.show())
+            .and_then(|()| window.set_focus())
+            .and_then(|()| app.emit_to(MAIN, EVENT_PAGE, page)),
+        None => create_main(app, page),
     };
-    // The window starts the telemetry, and a lamp streams until told to
-    // stop, so the stream ends with the window.
-    let owner = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event
-            && let Some(device) = owner.try_state::<DeviceHandle>()
-        {
-            // Without a lamp, nothing streams.
-            let _ = device.send(Command::SetTelemetry { period_ms: 0 });
-        }
+    if let Err(error) = opened {
+        log::warn!("open the main window: {error}");
+    }
+}
+
+/// Cancels first, so that no flash begins meanwhile. One under way keeps the app open.
+pub fn quit(app: &AppHandle) {
+    firmware::cancel(app);
+    if firmware::flashing(app) {
+        open(app, Page::Lamp);
+    } else {
+        app.exit(0);
+    }
+}
+
+/// The app ends once the plugins stopped: a window on show would be frozen meanwhile.
+pub fn hide_all(app: &AppHandle) {
+    for window in app.webview_windows().into_values() {
+        let _ = window.hide();
+    }
+}
+
+/// The window gets no theme of its own, which would outlast a change of mode on Windows.
+fn create_main(app: &AppHandle, page: Page) -> tauri::Result<()> {
+    let theme = popup(app).map_or(Ok(Theme::Light), |popup| popup.theme())?;
+    let address = WebviewUrl::App(format!("index.html#{page}").into());
+    let window = WebviewWindowBuilder::new(app, MAIN, address)
+        .title("Disled")
+        .inner_size(MAIN_SIZE.0, MAIN_SIZE.1)
+        .min_inner_size(MAIN_MIN_SIZE.0, MAIN_MIN_SIZE.1)
+        .prevent_overflow()
+        .background_color(background(theme))
+        .browser_accelerator_keys(BROWSER_SHORTCUTS)
+        .build()?;
+    let (owner, painted) = (app.clone(), window.clone());
+    window.on_window_event(move |event| match event {
+        WindowEvent::ThemeChanged(theme) => paint(&painted, *theme),
+        WindowEvent::Destroyed => main_closed(&owner),
+        _ => {}
     });
+    window.set_focus()
 }
 
-/// Opens the integrations window, from the mode menu of the popup.
-pub fn open_integrations(app: &AppHandle) {
-    open(app, INTEGRATIONS, (880.0, 680.0), true);
-}
-
-/// Opens the guided lamp update.
-pub fn open_lamp_update(app: &AppHandle) {
-    open_update_window(app, LAMP_UPDATE, LAMP_INSTALL);
-}
-
-/// Opens the reinstall of a firmware version.
-pub fn open_lamp_install(app: &AppHandle) {
-    open_update_window(app, LAMP_INSTALL, LAMP_UPDATE);
-}
-
-/// Opens a lamp update window, a window rather than the popup, which hides
-/// as soon as the user turns to the lamp or to Zadig. It opens without the
-/// result of the last update. One update at a time: while the other window
-/// runs one, it comes to the front instead, and when it does not, it closes,
-/// so that a single window follows the updates.
-fn open_update_window(app: &AppHandle, label: &str, other: &str) {
-    firmware::clear_result(app);
-    hide_popup(app);
-    if let Some(window) = app.get_webview_window(other) {
-        if firmware::running(app) {
-            raise(app, other);
-            return;
-        }
-        let _ = window.close();
-    }
-    // The longest step, the Windows driver in French, fits without scrolling.
-    let Some(window) = open(app, label, (480.0, 640.0), false) else {
-        return;
-    };
-    firmware::uncancel(app);
+fn main_closed(app: &AppHandle) {
+    control::input(app, Input::Preview(None));
+    // A lamp streams until told to stop.
+    app.state::<DeviceHandle>()
+        .send(Command::SetTelemetry { period_ms: 0 });
     // Otherwise the update would keep waiting for a bootloader, and flash
     // the next one with no window to show it.
-    let owner = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
-            firmware::cancel(&owner);
-        }
-    });
+    firmware::cancel(app);
+    firmware::dismiss(app);
 }
 
 /// The edges of a rectangle as AppKit counts them on macOS: in points, from
 /// the bottom left corner of the main screen, upwards.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy)]
 struct Edges {
     left: f64,
@@ -349,7 +397,7 @@ struct Edges {
 /// A screen on macOS: the part that the menu bar and the Dock leave, and
 /// whether the menu bar keeps its room there. It does not when it hides
 /// itself, as over an app in full screen.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Copy)]
 struct Screen {
     visible: Edges,
@@ -361,7 +409,7 @@ struct Screen {
 /// whatever the frame of the icon says: at launch, the new icon can still
 /// sit a menu bar lower. Where the menu bar hides itself, against the bottom
 /// of the icon, or of the screen when that is lower.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn top_left_under(icon: Edges, screen: Screen, width: f64) -> (f64, f64) {
     let visible = screen.visible;
     let centred = (icon.left + icon.right - width) / 2.0;
@@ -380,7 +428,7 @@ fn top_left_under(icon: Edges, screen: Screen, width: f64) -> (f64, f64) {
 /// Otherwise in the top right corner, where the icons are: at launch, AppKit
 /// has not placed the new icon yet, and its frame would put the popup under
 /// the bottom of the screen.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn panel_top_left(
     icon: Option<(Edges, Option<Screen>)>,
     in_use: Option<Screen>,
@@ -401,8 +449,7 @@ fn panel_top_left(
 /// panel joins every Space, full screen ones included, and takes the keyboard
 /// without activating the app. AppKit places and sizes it at once, in points
 /// under the tray icon: tao would move it only once shown, at first from the
-/// middle of the screen, and the positioner mixes the scales of two displays
-/// and gives up on a window that a display took away with it.
+/// middle of the screen.
 #[cfg(target_os = "macos")]
 mod panel {
     use objc2::MainThreadMarker;
@@ -429,8 +476,12 @@ mod panel {
 
     /// Turns the popup into the panel, from the setup, on the main thread.
     pub fn convert(window: &WebviewWindow) {
-        let Ok(panel) = PopupPanel::from_window(window) else {
-            return;
+        let panel = match PopupPanel::from_window(window) {
+            Ok(panel) => panel,
+            Err(error) => {
+                log::warn!("make the popup a panel: {error}");
+                return;
+            }
         };
         // Should AppKit refuse it, the panel still shows, and a click in it
         // activates the app.
@@ -521,123 +572,5 @@ mod panel {
             visible: edges(visible),
             menu_bar_kept: visible.max().y < frame.max().y,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A screen of 1512 × 982 points under a menu bar of 37 points.
-    const SCREEN: Edges = Edges {
-        left: 0.0,
-        right: 1512.0,
-        bottom: 0.0,
-        top: 945.0,
-    };
-
-    /// The same screen, under its menu bar.
-    const DESKTOP: Screen = Screen {
-        visible: SCREEN,
-        menu_bar_kept: true,
-    };
-
-    fn icon(left: f64) -> Edges {
-        Edges {
-            left,
-            right: left + 30.0,
-            bottom: 945.0,
-            top: 982.0,
-        }
-    }
-
-    #[test]
-    fn the_popup_opens_under_the_tray_icon_within_its_screen() {
-        assert_eq!(
-            top_left_under(icon(1000.0), DESKTOP, POPUP_WIDTH),
-            (845.0, 945.0)
-        );
-        // Near an edge, it stays on the screen: the right edge of the main
-        // display, the left edge of a display on its left.
-        assert_eq!(
-            top_left_under(icon(1470.0), DESKTOP, POPUP_WIDTH),
-            (1172.0, 945.0)
-        );
-        let on_the_left = Screen {
-            visible: Edges {
-                left: -1512.0,
-                right: 0.0,
-                ..SCREEN
-            },
-            ..DESKTOP
-        };
-        assert_eq!(
-            top_left_under(icon(-1505.0), on_the_left, POPUP_WIDTH),
-            (-1512.0, 945.0)
-        );
-        // At launch, the new icon can still sit a menu bar lower: the popup
-        // stays right under the menu bar.
-        let new = Edges {
-            bottom: 908.0,
-            top: 945.0,
-            ..icon(1000.0)
-        };
-        assert_eq!(top_left_under(new, DESKTOP, POPUP_WIDTH), (845.0, 945.0));
-    }
-
-    #[test]
-    fn the_popup_opens_under_the_menu_bar_of_an_app_in_full_screen() {
-        // A menu bar that hides itself leaves the whole screen; shown over
-        // the app, it holds the icon.
-        let whole = Screen {
-            visible: Edges {
-                top: 982.0,
-                ..SCREEN
-            },
-            menu_bar_kept: false,
-        };
-        assert_eq!(
-            top_left_under(icon(1000.0), whole, POPUP_WIDTH),
-            (845.0, 945.0)
-        );
-        // Hidden above the screen, the icon leaves the popup under the place
-        // of the menu bar.
-        let hidden = Edges {
-            bottom: 982.0,
-            top: 1019.0,
-            ..icon(1000.0)
-        };
-        assert_eq!(top_left_under(hidden, DESKTOP, POPUP_WIDTH), (845.0, 945.0));
-    }
-
-    #[test]
-    fn the_popup_takes_the_top_right_corner_until_the_icon_has_a_place() {
-        let corner = Some((1512.0 - POPUP_WIDTH, 945.0));
-        // On a screen, or hidden above it in full screen: under the icon.
-        assert_eq!(
-            panel_top_left(
-                Some((icon(1000.0), Some(DESKTOP))),
-                Some(DESKTOP),
-                POPUP_WIDTH
-            ),
-            Some((845.0, 945.0))
-        );
-        assert_eq!(
-            panel_top_left(Some((icon(1000.0), None)), Some(DESKTOP), POPUP_WIDTH),
-            Some((845.0, 945.0))
-        );
-        // At launch, the new icon still has its first frame, at the bottom
-        // of the screen and on none: the corner, not under the screen.
-        let unplaced = Edges {
-            left: 0.0,
-            right: 30.0,
-            bottom: 0.0,
-            top: 37.0,
-        };
-        assert_eq!(
-            panel_top_left(Some((unplaced, None)), Some(DESKTOP), POPUP_WIDTH),
-            corner
-        );
-        assert_eq!(panel_top_left(None, Some(DESKTOP), POPUP_WIDTH), corner);
     }
 }

@@ -24,13 +24,11 @@
 #define SELF_TEST_COLOR_STEPS 4u /* red, green, blue, white */
 
 typedef struct {
-    uint16_t color_ms;      /* each color step */
+    uint16_t color_ms;      /* each color step, not 0 */
     uint16_t touch_wait_ms; /* time allowed for the touch */
     /* Perceived brightness of the color steps, per mille. */
     uint16_t color_permille;
-    /* Last step: the lamp's warm white, as LED drive at full brightness,
-     * shown at `color_permille` like the other steps. */
-    const rgb16_t *white;
+    const rgb16_t *white;    /* last step: the lamp's warm white, as LED drive */
     uint16_t wait_permille;  /* perceived brightness of the blue glow while waiting */
     uint16_t touch_idle_min; /* plausible idle TouchKey baseline, counts */
     uint16_t touch_idle_max;
@@ -63,6 +61,11 @@ typedef struct {
     bool touch_released; /* seen with no press since the blue glow started */
 } self_test_t;
 
+typedef struct {
+    rgb16_t drive; /* at full brightness (led_cal.h) */
+    uint16_t level_permille;
+} self_test_light_t;
+
 void self_test_init(self_test_t *t, const self_test_config_t *config);
 
 void self_test_start(self_test_t *t, uint32_t now_ms);
@@ -72,10 +75,9 @@ bool self_test_running(const self_test_t *t);
 /* Returns true once, when the test ends; the results are then in `t`. */
 bool self_test_update(self_test_t *t, uint32_t now_ms, const self_test_inputs_t *in);
 
-/* Ends the test early, on USB suspend: no SELF_TEST_COMPLETED in the results. */
+/* Ends the test early: no SELF_TEST_COMPLETED in the results. */
 void self_test_abort(self_test_t *t);
 
-/* The LED drive to show while the test runs. */
-rgb16_t self_test_color(const self_test_t *t, uint32_t now_ms);
+self_test_light_t self_test_light(const self_test_t *t, uint32_t now_ms);
 
 #endif /* DISLED_SELF_TEST_H */

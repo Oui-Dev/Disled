@@ -3,15 +3,13 @@
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
- * Pin map of the Disled board, pcb 1.0.0, board revision 4 in INFO
- * (hardware/README.md). Nothing else knows where things are wired.
+ * Pin map of the Disled board, pcb 1.0.0 (hardware/README.md). Nothing else
+ * knows where things are wired.
  */
 #ifndef DISLED_BOARD_H
 #define DISLED_BOARD_H
 
 #include "ch32.h"
-
-#define BOARD_REVISION 4u
 
 /* RGB LED: low-side MOSFETs, active high, 10 kOhm gate pull-downs.
  * TIM3 channels 1 to 3 drive red, green and blue (default pin mapping). */

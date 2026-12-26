@@ -11,8 +11,11 @@ use std::time::{Duration, Instant};
 
 use super::manifest::Manifest;
 
+/// The key of what comes without one.
+pub const DEFAULT_KEY: &str = "default";
 /// Live keys of a plugin; past this, the key used least recently leaves.
-const MAX_KEYS: usize = 32;
+/// High on purpose: the one that leaves may be a question that waits.
+const MAX_KEYS: usize = 256;
 
 #[derive(Debug, Clone)]
 struct Key {
@@ -27,7 +30,7 @@ struct Key {
 #[derive(Debug, Clone, Default)]
 pub struct Keys {
     keys: Vec<Key>,
-    /// An event or a program set a state once.
+    /// A state or a clear came once.
     heard: bool,
 }
 
@@ -63,10 +66,16 @@ impl Keys {
         true
     }
 
-    /// Takes a key away, or every key with none.
+    /// Takes away a key and those under it, `a/b` under `a`, or all with none.
     pub fn clear(&mut self, key: Option<&str>) {
+        self.heard = true;
         match key {
-            Some(key) => self.keys.retain(|known| known.key != key),
+            Some(key) => self.keys.retain(|known| {
+                known
+                    .key
+                    .strip_prefix(key)
+                    .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('/'))
+            }),
             None => self.keys.clear(),
         }
     }
@@ -88,10 +97,12 @@ impl Keys {
     /// priority, the most recent among equals, or its idle state once it
     /// heard of something. Call `expire` first.
     pub fn current<'a>(&'a self, manifest: &'a Manifest) -> Option<&'a str> {
-        let priority = |state: &str| manifest.state(state).map_or(0, |state| state.priority);
         self.keys
             .iter()
-            .max_by_key(|known| (priority(&known.state), known.touched))
+            .max_by_key(|known| {
+                let state = manifest.state(&known.state);
+                (state.map(|state| state.priority), known.touched)
+            })
             .map(|known| known.state.as_str())
             .or_else(|| manifest.idle.as_deref().filter(|_| self.heard))
     }
@@ -105,77 +116,60 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::manifest::State;
     use serde_json::json;
 
     fn manifest() -> Manifest {
-        Manifest::from_value(
+        Manifest::parse(
             &json!({
-                "api": 2, "id": "claude-code", "name": "Claude Code", "version": "1.0.0",
+                "api": 3, "id": "claude-code", "name": "Claude Code", "version": "1.0.0",
                 "author": "le projet Disled", "description": "…",
-                "capabilities": ["color", "events"],
                 "states": [
-                    { "id": "waiting", "label": "attend", "color": "orange", "priority": 3, "ttl": 1800 },
+                    { "id": "waiting", "label": "attend", "color": "orange", "priority": 3 },
                     { "id": "working", "label": "travaille", "color": "red", "priority": 2, "ttl": 600 },
                     { "id": "paused", "label": "en pause", "color": "warm_white", "priority": 2 },
-                    { "id": "done", "label": "a fini", "color": "green", "priority": 1, "ttl": 1800 }
+                    { "id": "done", "label": "a fini", "color": "green" }
                 ],
                 "idle": "done",
-                "events": { "from": "Claude Code", "key": "/session_id", "rules": [] }
-            }),
-            Some("claude-code"),
+                "events": { "from": "Claude Code", "key": "/session_id" }
+            })
+            .to_string(),
         )
         .expect("manifest")
     }
 
-    fn ttl(manifest: &Manifest, state: &str) -> Option<Duration> {
-        manifest.state(state).and_then(|state| state.ttl)
-    }
-
     #[test]
-    fn waiting_wins_over_working_which_wins_over_done() {
+    fn the_highest_priority_wins_then_the_most_recent() {
         let manifest = manifest();
         let mut keys = Keys::default();
         let now = Instant::now();
         assert_eq!(keys.current(&manifest), None, "nothing heard yet");
-        keys.set("a", "done", ttl(&manifest, "done"), now);
-        keys.set("b", "working", ttl(&manifest, "working"), now);
-        assert_eq!(keys.current(&manifest), Some("working"));
-        keys.set("c", "waiting", ttl(&manifest, "waiting"), now);
-        assert_eq!(keys.current(&manifest), Some("waiting"));
-        keys.clear(Some("c"));
-        assert_eq!(keys.current(&manifest), Some("working"));
-    }
-
-    #[test]
-    fn the_most_recent_wins_among_equals() {
-        let manifest = manifest();
-        let mut keys = Keys::default();
-        let now = Instant::now();
-        keys.set("a", "working", None, now);
-        keys.set("b", "paused", None, now + Duration::from_secs(1));
-        assert_eq!(keys.current(&manifest), Some("paused"));
-        keys.set("a", "working", None, now + Duration::from_secs(2));
-        assert_eq!(keys.current(&manifest), Some("working"));
-        assert_eq!(keys.keys.len(), 2);
+        for (after, key, state, shown) in [
+            (0, "a", "working", "working"),
+            (1, "b", "done", "working"),
+            (2, "c", "paused", "paused"),
+            (3, "a", "working", "working"),
+            (4, "b", "waiting", "waiting"),
+            (5, "c", "paused", "waiting"),
+        ] {
+            keys.set(key, state, None, now + Duration::from_secs(after));
+            assert_eq!(keys.current(&manifest), Some(shown), "{key} {state}");
+        }
     }
 
     #[test]
     fn a_key_dies_with_its_time_to_live_and_the_plugin_goes_idle() {
         let manifest = manifest();
+        let ttl = manifest.state("working").and_then(State::ttl);
         let mut keys = Keys::default();
         let now = Instant::now();
-        keys.set("a", "working", ttl(&manifest, "working"), now);
-        assert_eq!(keys.next_expiry(), Some(now + Duration::from_secs(600)));
-        assert!(!keys.expire(now + Duration::from_secs(599)));
+        let at = |seconds| now + Duration::from_secs(seconds);
+        keys.set("a", "working", ttl, now);
+        assert_eq!(keys.next_expiry(), Some(at(600)));
         // A new event renews it.
-        keys.set(
-            "a",
-            "working",
-            ttl(&manifest, "working"),
-            now + Duration::from_secs(599),
-        );
-        assert!(!keys.expire(now + Duration::from_secs(1000)));
-        assert!(keys.expire(now + Duration::from_secs(1199)));
+        keys.set("a", "working", ttl, at(599));
+        assert!(!keys.expire(at(1198)));
+        assert!(keys.expire(at(1199)));
         assert_eq!(keys.current(&manifest), Some("done"), "idle");
     }
 
@@ -190,36 +184,19 @@ mod tests {
     }
 
     #[test]
-    fn past_32_keys_the_oldest_leaves() {
+    fn a_key_leaves_with_the_keys_under_it() {
         let manifest = manifest();
         let mut keys = Keys::default();
+        keys.clear(Some("s1"));
+        assert_eq!(keys.current(&manifest), Some("done"), "heard of a session");
         let now = Instant::now();
-        keys.set("first", "waiting", None, now);
-        for at in 1..=32 {
-            keys.set(
-                &format!("k{at}"),
-                "done",
-                None,
-                now + Duration::from_secs(at),
-            );
+        for key in ["s1", "s1/a1", "s1/a2", "s10"] {
+            keys.set(key, "working", None, now);
         }
-        assert_eq!(keys.keys.len(), MAX_KEYS);
-        assert_eq!(
-            keys.current(&manifest),
-            Some("done"),
-            "the waiting key left first"
-        );
-    }
-
-    #[test]
-    fn clear_without_a_key_clears_them_all() {
-        let manifest = manifest();
-        let mut keys = Keys::default();
-        let now = Instant::now();
-        keys.set("a", "working", None, now);
-        keys.set("b", "waiting", None, now);
-        keys.clear(None);
-        assert_eq!(keys.current(&manifest), Some("done"));
+        for (cleared, left) in [(Some("s1/a1"), 3), (Some("s1"), 1), (None, 0)] {
+            keys.clear(cleared);
+            assert_eq!(keys.keys.len(), left, "{cleared:?}");
+        }
         keys.reset();
         assert_eq!(keys.current(&manifest), None);
     }

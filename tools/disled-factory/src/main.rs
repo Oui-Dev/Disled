@@ -21,6 +21,9 @@ use semver::Version;
 use board::Station;
 use report::Report;
 
+const WCHISP_VERSION: &str =
+    include_str!("../../../app/src-tauri/third-party/wchisp/VERSION").trim_ascii_end();
+
 /// Flashes, checks and self-tests Disled boards one after the other, and
 /// logs each one. Stop with Ctrl+C.
 #[derive(Parser)]
@@ -88,10 +91,11 @@ fn run(args: Args) -> Result<(), String> {
     } else {
         let flasher = Wchisp::new(args.wchisp);
         // Its version also shows that it runs.
-        let version = flasher.version().map_err(|_| {
-            "wchisp not found: install it (cargo install wchisp@0.3.0 --locked), \
-             or give its path with --wchisp"
-                .to_owned()
+        let version = flasher.version().map_err(|error| {
+            format!(
+                "{error}. Install wchisp (cargo install wchisp@{WCHISP_VERSION} --locked), \
+                 or give its path with --wchisp"
+            )
         })?;
         Some((flasher, version))
     };
@@ -116,6 +120,7 @@ fn run(args: Args) -> Result<(), String> {
         None => println!("  no flash: the lamps keep their firmware"),
     }
     println!("  log       {}", report.path().display());
+    println!("Quit the Disled app first: it would drive each lamp at the same time.");
 
     let mut station = Station {
         api,

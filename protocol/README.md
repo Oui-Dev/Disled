@@ -209,7 +209,9 @@ that started the alert.
   ([Presses](#presses)). A press still held when the alert ends does
   nothing either, not even at its release, and sends no `TOUCH`.
 - A host that turns the lamp off ends the alert (reason 1), as do a USB
-  suspend (reason 2) and a self-test (reason 4).
+  suspend (reason 2) and a self-test (reason 4). When the USB link becomes
+  unconfigured, the alert ends too, without an `ALERT_DONE`: the next host
+  never asked for it.
 
 ### Presses
 
@@ -235,7 +237,8 @@ touch, and answers `SET_STATE`, `SET_AUTO_BIAS`, `SET_COLOR`, `ALERT` and a
 second `SELF_TEST` with `ERROR` (busy). A running alert stops when the test
 starts. Only a person can check the colors: the result covers the light
 sensor and the touch. A USB suspend cuts the test short: the result follows
-the resume, with bit 3 of `results` clear.
+the resume, with bit 3 of `results` clear. A test also ends when the USB
+link becomes unconfigured, without a result.
 
 ## Messages (lamp to host)
 
@@ -271,7 +274,7 @@ the protocol major.
 | 23 | 1 | flags: bit 0 debug build, bit 1 a fault occurred before the last reset |
 | 24 | 4 | fault `mcause` (0 without fault) |
 | 28 | 4 | fault `mepc` (0 without fault) |
-| 32 | 24 | firmware version text (`git describe`), zero padded, not terminated when 24 characters long |
+| 32 | 24 | firmware version text, `X.Y.Z` for a release, followed by its commit for any other build; zero padded, not terminated when 24 characters long |
 
 Capabilities:
 
@@ -479,24 +482,25 @@ To stay compatible with these changes:
 ## Test vectors
 
 [`vectors/v3.json`](vectors/v3.json) lists commands and messages with their
-exact bytes. The firmware unit tests (`firmware/test/test_protocol`) and the
-Rust codec tests (`crates/disled-protocol`, used by the desktop app) both
-check their codec against it, so the two sides cannot drift apart.
+exact bytes. The firmware unit tests (`firmware/test/test_protocol`) check
+the C structs against it, and the tests of `crates/disled-protocol`, which
+the desktop app uses, check the Rust codec: the two sides cannot drift apart.
 
 Fields of a vector:
 
-- `bytes`: the significant start of the 63-byte payload, as hexadecimal
-  pairs; the rest of the payload is zero.
-- commands: `status` (`ok`, `unknown_command`, `bad_length`,
-  `bad_value`), `type`, `seq` and, when relevant, `set_state`,
-  `telemetry_period_ms`, `auto_bias`, `set_color` (a slot and its `xy`),
-  `color_slot`, `touch_cycle`, `alert` or `touch_sensitivity`. `"canonical": false` marks
-  bytes that a decoder must accept but an encoder never produces (non-zero
-  unselected fields, extra body bytes).
-- messages: `kind` and the decoded fields; an `info` gives its `protocol`
-  version. `"canonical": false` marks a message only a decoder is tested
+- `name`, and `bytes`: the significant start of the 63-byte payload, as
+  hexadecimal pairs; the rest of the payload is zero.
+- commands: `seq` and `status` (`ok`, `unknown_command`, `bad_length`,
+  `bad_value`). When the status is `ok`, `command` holds the
+  JSON of the Rust type `Command`. `"canonical": false` marks bytes that a
+  decoder must accept but an encoder never produces (non-zero unselected
+  fields, extra body bytes).
+- messages: `seq`, and `message`, the JSON of the Rust type `Message`. The
+  `capabilities` of an `INFO` stand next to it, since the Rust type leaves
+  them out. `"canonical": false` marks a message only a decoder is tested
   with: a body longer than this version defines, or a message of an older
-  lamp. `"decode_error"` marks a message that a version 3 decoder refuses,
-  with the reason: `body_too_short`, for the 9-byte `STATE` of a version 1
-  lamp, or `bad_value`, for an unknown value of an enumeration.
-  The firmware tests leave these out.
+  lamp.
+- `"decode_error"` marks a message that a version 3 decoder refuses, with
+  the reason: `body_too_short`, for the 9-byte `STATE` of a version 1 lamp,
+  or `bad_value`, for an unknown value of an enumeration. Such a vector has
+  neither `seq` nor `message`, and the firmware tests leave it out.

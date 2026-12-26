@@ -6,10 +6,9 @@
  * times 65536, as the protocol carries them), the brightness set apart.
  *
  * - On screen, a chromaticity shows as near as the screen can: its light in
- *   Display P3 where the window can show it, otherwise in sRGB, a channel
- *   below 0 brought to 0, the largest one at full. The lamp shows colors
- *   beyond both; srgb_of of src-tauri/src/colors.rs does the same for the
- *   tray icon.
+ *   Display P3, a channel below 0 brought to 0, the largest one at full. The
+ *   lamp shows colors beyond it; srgb_of of src-tauri/src/colors.rs does the
+ *   same in sRGB for the tray icon.
  * - The square of the editor has the hues of sRGB across, in their usual
  *   places, and the vividness upwards: from the white of the lamp, D65, to
  *   the edge of the gamut of its LEDs, beyond sRGB, in steps even to the eye
@@ -78,6 +77,10 @@ function decode(encoded: number): number {
   return encoded <= 0.04045 ? encoded / 12.92 : ((encoded + 0.055) / 1.055) ** 2.4;
 }
 
+export function sameXy(a: Xy | null, b: Xy | null): boolean {
+  return a?.x === b?.x && a?.y === b?.y;
+}
+
 function pointOfXy(xy: Xy): Point {
   return { x: xy.x / ONE, y: xy.y / ONE };
 }
@@ -86,20 +89,11 @@ function xyOfPoint(point: Point): Xy {
   return { x: Math.round(point.x * ONE), y: Math.round(point.y * ONE) };
 }
 
-/** Whether the windows show Display P3, wider than sRGB. */
-const p3 =
-  typeof CSS !== 'undefined'
-  && typeof CSS.supports === 'function'
-  && CSS.supports('color', 'color(display-p3 1 0 0)');
-
-/** The color space of the screen colors: Display P3 where the window shows it. */
-const SCREEN_SPACE: PredefinedColorSpace = p3 ? 'display-p3' : 'srgb';
-
 /**
  * A chromaticity on screen, at full brightness: the gamma-encoded channels
  * of `space`, 0 to 1.
  */
-export function screenOf(xy: Xy, space: PredefinedColorSpace = SCREEN_SPACE): Rgb {
+export function screenOf(xy: Xy, space: PredefinedColorSpace): Rgb {
   const { x, y } = pointOfXy(xy);
   if (y <= 0) {
     return [0, 0, 0];
@@ -115,12 +109,8 @@ export function screenOf(xy: Xy, space: PredefinedColorSpace = SCREEN_SPACE): Rg
 
 /** The CSS color of a chromaticity, for a swatch. */
 export function cssOf(xy: Xy): string {
-  const [r, g, b] = screenOf(xy);
-  if (SCREEN_SPACE === 'display-p3') {
-    return `color(display-p3 ${r.toFixed(4)} ${g.toFixed(4)} ${b.toFixed(4)})`;
-  }
-  const byte = (channel: number) => Math.round(channel * 255);
-  return `rgb(${byte(r)} ${byte(g)} ${byte(b)})`;
+  const [r, g, b] = screenOf(xy, 'display-p3');
+  return `color(display-p3 ${r.toFixed(4)} ${g.toFixed(4)} ${b.toFixed(4)})`;
 }
 
 /** CIE 1976 u'v', where equal steps look about equal. */
@@ -221,15 +211,14 @@ export function pointOf(gamut: Gamut, xy: Xy, hue = 0): { hue: number; vividness
 
 /**
  * Paints the square on a canvas of one pixel per point, `HUES` by
- * `VIVIDNESS_MAX` + 1, the vividness upwards, in the color space of the
- * screen where the canvas has it.
+ * `VIVIDNESS_MAX` + 1, in Display P3 unless the canvas lacks it (WebKitGTK).
  */
 export function paintSquare(canvas: HTMLCanvasElement, gamut: Gamut): void {
   const width = HUES;
   const height = VIVIDNESS_MAX + 1;
   canvas.width = width;
   canvas.height = height;
-  let space = SCREEN_SPACE;
+  let space: PredefinedColorSpace = 'display-p3';
   let context: CanvasRenderingContext2D | null = null;
   try {
     context = canvas.getContext('2d', { colorSpace: space });

@@ -55,11 +55,14 @@ bool lamp_request_is_valid(const lamp_request_t *request)
     if ((request->fields & (uint8_t)~LAMP_FIELD_ALL) != 0u) {
         return false;
     }
+    if ((request->fields & LAMP_FIELD_POWER) != 0u && request->on > 1u) {
+        return false;
+    }
     if ((request->fields & LAMP_FIELD_COLOR) != 0u && request->color >= LAMP_SLOT_COUNT) {
         return false;
     }
     if ((request->fields & LAMP_FIELD_TOUCH_MODE) != 0u &&
-        (uint32_t)request->touch_mode >= TOUCH_MODE_COUNT) {
+        request->touch_mode >= TOUCH_MODE_COUNT) {
         return false;
     }
     if ((request->fields & LAMP_FIELD_BRIGHTNESS_MODE) != 0u &&
@@ -83,25 +86,21 @@ bool lamp_state_equal(const lamp_state_t *a, const lamp_state_t *b)
 
 bool lamp_fsm_apply(lamp_state_t *state, const lamp_request_t *request)
 {
-    if (!lamp_request_is_valid(request)) {
-        return false;
-    }
-
     lamp_state_t next = *state;
     if ((request->fields & LAMP_FIELD_POWER) != 0u) {
-        next.on = request->on;
+        next.on = request->on != 0u;
     }
     if ((request->fields & LAMP_FIELD_COLOR) != 0u) {
         next.color = request->color;
     }
     if ((request->fields & LAMP_FIELD_BRIGHTNESS_MODE) != 0u) {
-        next.brightness_mode = request->brightness_mode;
+        next.brightness_mode = (brightness_mode_t)request->brightness_mode;
     }
     if ((request->fields & LAMP_FIELD_MANUAL_LEVEL) != 0u) {
         next.manual_level = request->manual_level;
     }
     if ((request->fields & LAMP_FIELD_TOUCH_MODE) != 0u) {
-        next.touch_mode = request->touch_mode;
+        next.touch_mode = (touch_mode_t)request->touch_mode;
     }
 
     const bool changed = !lamp_state_equal(&next, state);

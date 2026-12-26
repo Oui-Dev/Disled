@@ -5,7 +5,7 @@ crates and the hardware design files. This page explains how to propose a
 change and what the checks expect. For a bug or an idea, open an
 [issue](https://github.com/Oui-Dev/Disled/issues) first, unless the fix is
 small. The [user guide](docs/user-guide.md#get-help) lists what a bug report
-needs.
+needs. Report a security flaw in private ([SECURITY.md](SECURITY.md)).
 
 ## Before you start
 
@@ -26,7 +26,7 @@ the part you work on:
 | Hardware | EasyEDA Pro (PCB), a 3D editor for the 3MF parts | [hardware/README.md](hardware/README.md) |
 
 npm accepts only the Node.js and npm versions that `engines` lists in
-`app/package.json`, and the CI installs the newest npm that it allows.
+`app/package.json`.
 `rust-toolchain.toml` pins Rust: `rustup toolchain install`, run in the
 repository, installs that version with clippy and rustfmt.
 
@@ -80,7 +80,7 @@ Firmware, from `firmware/`:
 uv sync --locked
 uv run clang-format --dry-run --Werror $(git ls-files 'lib/disled_core/*.[ch]' 'src/*.[ch]' 'test/*.[ch]' 'tools/*.c')
 gcc -std=c11 -Wall -Werror -I lib/disled_core/include -I src tools/touch_replay/touch_replay.c src/app/app_config.c lib/disled_core/src/touch_detector.c -o /tmp/touch_replay
-uv run pio test -e native            # unit tests on the build machine
+uv run pio test -e native -e native_app  # unit and application tests on the build machine
 uv run pio run -e debug -e release
 uv run pio check -e debug -e release --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 ```
@@ -96,13 +96,15 @@ cd ..
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 rm -r app/src/bindings               # the tests write the TypeScript types again
-cargo test --workspace               # protocol codec, messages of both languages, TypeScript types
-git status --porcelain -- app/src/bindings
+cargo test --workspace               # protocol codec, rules of the app, TypeScript types
+git status --porcelain -- app/src/bindings docs/plugins/plugin-3.schema.json
 ```
 
-If the last command lists files, a Rust type that the front end receives
-has changed: commit the new `app/src/bindings` (`npm run bindings` writes
-them too).
+If the last command lists files, a Rust type that the front end receives, or
+the manifest of the plugins, has changed: commit them (`npm run bindings`
+writes them too).
+
+The pull request checks also build the installers of the three systems.
 
 Some changes can only be checked on a board: the lamp behavior
 ([test scenarios](docs/behavior.md#test-scenarios)), the touch, the light
@@ -138,20 +140,24 @@ sensor, USB sleep. [docs/bringup.md](docs/bringup.md) lists the checks.
 Dependabot opens update pull requests every week
 ([`.github/dependabot.yml`](.github/dependabot.yml)). The maintainers hold
 some versions back on purpose, and close their pull requests by hand.
+`app/.npmrc` keeps the npm packages from running install scripts.
 
-The release workflow builds wchisp, the flasher bundled with the app, at
-the version of `WCHISP_VERSION` (`.github/workflows/release.yml`). wchisp
-has no machine interface, so the app and the production tool read its log
-lines (`crates/disled-flash/src/wchisp.rs`). Before a new version, check
-those lines against it. Then change `WCHISP_VERSION` in `release.yml` and
-`app.yml`, and every version that `git grep -n -E "wchisp[@ -][0-9]"`
-lists, the hint of the production tool included.
+The installers ship wchisp, the flasher of the lamp updates, at the version
+of `app/src-tauri/third-party/wchisp/VERSION`. wchisp has no machine
+interface, so the app and the production tool read its log lines
+(`crates/disled-flash/src/wchisp.rs`): check them against a new version
+before changing that file.
+
+PlatformIO takes the compiler of the firmware from the head of a branch.
+The firmware checks stop when it is not the commit named in
+`.github/workflows/firmware.yml` (`COMPILER`): look at what changed in the
+new one, then name it there.
 
 ## Releases
 
 The maintainers release the firmware and the app with release-please, and
 the hardware by hand ([docs/releasing.md](docs/releasing.md)). The update
-key that signs the app and the firmware lives in the repository secrets.
+key that signs the app and the firmware lives in the repository settings.
 Never commit a key.
 
 ## License

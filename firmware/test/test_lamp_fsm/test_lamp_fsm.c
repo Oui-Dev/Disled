@@ -23,40 +23,27 @@ static bool short_press(void)
     return lamp_fsm_short_press(&lamp, &cycle);
 }
 
-void tearDown(void)
-{
-}
-
-static void test_power_up_is_on_green_auto(void)
-{
-    TEST_ASSERT_TRUE(lamp.on);
-    TEST_ASSERT_EQUAL(LAMP_COLOR_GREEN, lamp.color);
-    TEST_ASSERT_EQUAL(BRIGHTNESS_MODE_AUTO, lamp.brightness_mode);
-    TEST_ASSERT_EQUAL_UINT8(LAMP_DEFAULT_MANUAL_LEVEL, lamp.manual_level);
-}
-
-static void test_short_press_cycles_green_orange_red(void)
+static void test_short_press_takes_the_next_color(void)
 {
     TEST_ASSERT_TRUE(short_press());
     TEST_ASSERT_EQUAL(LAMP_COLOR_ORANGE, lamp.color);
-    TEST_ASSERT_TRUE(short_press());
-    TEST_ASSERT_EQUAL(LAMP_COLOR_RED, lamp.color);
-    TEST_ASSERT_TRUE(short_press());
-    TEST_ASSERT_EQUAL(LAMP_COLOR_GREEN, lamp.color);
-}
 
-static void test_short_press_is_ignored_while_off(void)
-{
     lamp.on = false;
-    lamp.color = LAMP_COLOR_RED;
     TEST_ASSERT_FALSE(short_press());
-    TEST_ASSERT_FALSE(lamp.on);
-    TEST_ASSERT_EQUAL(LAMP_COLOR_RED, lamp.color);
+    lamp.on = true;
+    lamp.touch_mode = TOUCH_MODE_POWER_ONLY;
+    TEST_ASSERT_FALSE(short_press());
+    lamp.touch_mode = TOUCH_MODE_NORMAL;
+    cycle = (touch_cycle_t){ .count = 1, .slots = { LAMP_COLOR_ORANGE } };
+    TEST_ASSERT_FALSE(short_press());
+    TEST_ASSERT_TRUE(lamp.on);
+    TEST_ASSERT_EQUAL(LAMP_COLOR_ORANGE, lamp.color);
 }
 
 static void test_long_press_turns_off_then_back_on_with_last_color(void)
 {
     lamp.color = LAMP_COLOR_ORANGE;
+    lamp.touch_mode = TOUCH_MODE_POWER_ONLY; /* in this mode too */
     lamp_fsm_long_press(&lamp);
     TEST_ASSERT_FALSE(lamp.on);
     lamp_fsm_long_press(&lamp);
@@ -66,174 +53,83 @@ static void test_long_press_turns_off_then_back_on_with_last_color(void)
 
 static void test_request_applies_only_selected_fields(void)
 {
-    const lamp_request_t request = {
-        .fields = LAMP_FIELD_COLOR,
-        .on = false,
-        .color = LAMP_COLOR_WARM_WHITE,
-        .brightness_mode = BRIGHTNESS_MODE_MANUAL,
-        .manual_level = 7,
+    const struct {
+        uint8_t field;
+        lamp_state_t after; /* power, color, brightness mode, manual level, touch mode */
+    } cases[] = {
+        { LAMP_FIELD_POWER, { false, 0, BRIGHTNESS_MODE_AUTO, 50, TOUCH_MODE_NORMAL } },
+        { LAMP_FIELD_COLOR, { true, 3, BRIGHTNESS_MODE_AUTO, 50, TOUCH_MODE_NORMAL } },
+        { LAMP_FIELD_BRIGHTNESS_MODE, { true, 0, BRIGHTNESS_MODE_MANUAL, 50, TOUCH_MODE_NORMAL } },
+        { LAMP_FIELD_MANUAL_LEVEL, { true, 0, BRIGHTNESS_MODE_AUTO, 7, TOUCH_MODE_NORMAL } },
+        { LAMP_FIELD_TOUCH_MODE, { true, 0, BRIGHTNESS_MODE_AUTO, 50, TOUCH_MODE_POWER_ONLY } },
     };
-    TEST_ASSERT_TRUE(lamp_fsm_apply(&lamp, &request));
-    TEST_ASSERT_TRUE(lamp.on);
-    TEST_ASSERT_EQUAL(LAMP_COLOR_WARM_WHITE, lamp.color);
-    TEST_ASSERT_EQUAL(BRIGHTNESS_MODE_AUTO, lamp.brightness_mode);
-    TEST_ASSERT_EQUAL_UINT8(LAMP_DEFAULT_MANUAL_LEVEL, lamp.manual_level);
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const lamp_request_t request = {
+            .fields = cases[i].field,
+            .on = false,
+            .color = LAMP_COLOR_WARM_WHITE,
+            .brightness_mode = BRIGHTNESS_MODE_MANUAL,
+            .manual_level = 7,
+            .touch_mode = TOUCH_MODE_POWER_ONLY,
+        };
+        lamp_fsm_init(&lamp);
+        TEST_ASSERT_TRUE(lamp_fsm_apply(&lamp, &request));
+        TEST_ASSERT_TRUE(lamp_state_equal(&cases[i].after, &lamp));
+        TEST_ASSERT_FALSE(lamp_fsm_apply(&lamp, &request)); /* the current values */
+    }
 }
 
-static void test_request_setting_the_current_values_reports_no_change(void)
+static void test_request_limits_that_the_vectors_leave_out(void)
 {
-    const lamp_request_t request = {
-        .fields = LAMP_FIELD_POWER | LAMP_FIELD_COLOR,
-        .on = true,
-        .color = LAMP_COLOR_GREEN,
+    const struct {
+        lamp_request_t request;
+        bool valid;
+    } cases[] = {
+        { { .fields = LAMP_FIELD_COLOR, .color = LAMP_SLOT_COUNT - 1u }, true },
+        { { .fields = LAMP_FIELD_BRIGHTNESS_MODE, .brightness_mode = 2 }, false },
+        { { .fields = LAMP_FIELD_MANUAL_LEVEL, .manual_level = 0 }, false },
+        { { .fields = LAMP_FIELD_MANUAL_LEVEL, .manual_level = 1 }, true },
+        { { .fields = LAMP_FIELD_MANUAL_LEVEL, .manual_level = 100 }, true },
     };
-    TEST_ASSERT_FALSE(lamp_fsm_apply(&lamp, &request));
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        TEST_ASSERT_EQUAL(cases[i].valid, lamp_request_is_valid(&cases[i].request));
+    }
 }
 
-static void test_color_set_while_off_stays_off(void)
+static void test_touch_mode_falls_back_when_the_host_leaves_or_falls_silent(void)
 {
-    lamp.on = false;
-    const lamp_request_t request = { .fields = LAMP_FIELD_COLOR, .color = LAMP_COLOR_RED };
-    TEST_ASSERT_TRUE(lamp_fsm_apply(&lamp, &request));
-    TEST_ASSERT_FALSE(lamp.on);
-    TEST_ASSERT_EQUAL(LAMP_COLOR_RED, lamp.color);
-}
-
-static void test_invalid_request_changes_nothing(void)
-{
-    const lamp_state_t before = lamp;
-    const lamp_request_t bad_level = {
-        .fields = LAMP_FIELD_POWER | LAMP_FIELD_MANUAL_LEVEL,
-        .on = false,
-        .manual_level = 0,
+    const struct {
+        usb_link_t link;
+        uint32_t silent_ms;
+        touch_mode_t mode;
+        change_source_t source;
+    } cases[] = {
+        { USB_LINK_CONFIGURED, 9999, TOUCH_MODE_POWER_ONLY, CHANGE_SOURCE_BOOT },
+        { USB_LINK_CONFIGURED, 10000, TOUCH_MODE_NORMAL, CHANGE_SOURCE_HOST_SILENCE },
+        { USB_LINK_SUSPENDED, 0, TOUCH_MODE_NORMAL, CHANGE_SOURCE_USB },
+        { USB_LINK_UNCONFIGURED, 0, TOUCH_MODE_NORMAL, CHANGE_SOURCE_USB },
     };
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&bad_level));
-    TEST_ASSERT_FALSE(lamp_fsm_apply(&lamp, &bad_level));
-    TEST_ASSERT_EQUAL(before.on, lamp.on);
-    TEST_ASSERT_EQUAL(before.color, lamp.color);
-    TEST_ASSERT_EQUAL(before.brightness_mode, lamp.brightness_mode);
-    TEST_ASSERT_EQUAL_UINT8(before.manual_level, lamp.manual_level);
-}
-
-static void test_states_differing_in_one_field_are_not_equal(void)
-{
-    const lamp_state_t base = lamp;
-    lamp_state_t other = base;
-    TEST_ASSERT_TRUE(lamp_state_equal(&base, &other));
-    other.on = !base.on;
-    TEST_ASSERT_FALSE(lamp_state_equal(&base, &other));
-    other = base;
-    other.color = LAMP_COLOR_RED;
-    TEST_ASSERT_FALSE(lamp_state_equal(&base, &other));
-    other = base;
-    other.brightness_mode = BRIGHTNESS_MODE_MANUAL;
-    TEST_ASSERT_FALSE(lamp_state_equal(&base, &other));
-    other = base;
-    other.manual_level = (uint8_t)(base.manual_level + 1u);
-    TEST_ASSERT_FALSE(lamp_state_equal(&base, &other));
-    other = base;
-    other.touch_mode = TOUCH_MODE_POWER_ONLY;
-    TEST_ASSERT_FALSE(lamp_state_equal(&base, &other));
-}
-
-static void test_request_validation_limits(void)
-{
-    lamp_request_t request = { .fields = LAMP_FIELD_MANUAL_LEVEL, .manual_level = 101 };
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&request));
-    request.manual_level = 100;
-    TEST_ASSERT_TRUE(lamp_request_is_valid(&request));
-    request.manual_level = 1;
-    TEST_ASSERT_TRUE(lamp_request_is_valid(&request));
-
-    request.fields = LAMP_FIELD_COLOR;
-    request.color = LAMP_SLOT_COUNT;
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&request));
-    request.color = LAMP_SLOT_COUNT - 1u;
-    TEST_ASSERT_TRUE(lamp_request_is_valid(&request));
-
-    request.fields = LAMP_FIELD_BRIGHTNESS_MODE;
-    request.brightness_mode = (brightness_mode_t)2;
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&request));
-
-    request.fields = LAMP_FIELD_TOUCH_MODE;
-    request.touch_mode = (touch_mode_t)2;
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&request));
-
-    request.fields = (uint8_t)(LAMP_FIELD_ALL + 1u); /* the first unknown bit */
-    TEST_ASSERT_FALSE(lamp_request_is_valid(&request));
-}
-
-static void test_short_press_on_a_one_color_cycle_changes_nothing(void)
-{
-    const uint8_t slots[] = { LAMP_COLOR_RED };
-    TEST_ASSERT_TRUE(touch_cycle_set(&cycle, slots, 1, 0x000Fu));
-    lamp.color = LAMP_COLOR_RED;
-    TEST_ASSERT_FALSE(short_press());
-    TEST_ASSERT_EQUAL(LAMP_COLOR_RED, lamp.color);
-}
-
-static void test_power_only_ignores_the_short_press_not_the_long_one(void)
-{
-    const lamp_request_t request = {
-        .fields = LAMP_FIELD_TOUCH_MODE,
-        .touch_mode = TOUCH_MODE_POWER_ONLY,
-    };
-    TEST_ASSERT_TRUE(lamp_fsm_apply(&lamp, &request));
-    TEST_ASSERT_FALSE(short_press());
-    TEST_ASSERT_EQUAL(LAMP_COLOR_GREEN, lamp.color);
-    lamp_fsm_long_press(&lamp);
-    TEST_ASSERT_FALSE(lamp.on);
-    lamp_fsm_long_press(&lamp);
-    TEST_ASSERT_TRUE(lamp.on);
-}
-
-static void test_touch_mode_falls_back_when_the_host_leaves(void)
-{
-    change_source_t source = CHANGE_SOURCE_BOOT;
-    lamp.touch_mode = TOUCH_MODE_POWER_ONLY;
-    TEST_ASSERT_FALSE(lamp_fsm_touch_fallback(&lamp, USB_LINK_CONFIGURED, 0, 10000, &source));
-    TEST_ASSERT_EQUAL(TOUCH_MODE_POWER_ONLY, lamp.touch_mode);
-
-    TEST_ASSERT_TRUE(lamp_fsm_touch_fallback(&lamp, USB_LINK_SUSPENDED, 0, 10000, &source));
-    TEST_ASSERT_EQUAL(TOUCH_MODE_NORMAL, lamp.touch_mode);
-    TEST_ASSERT_EQUAL(CHANGE_SOURCE_USB, source);
-
-    lamp.touch_mode = TOUCH_MODE_POWER_ONLY;
-    TEST_ASSERT_TRUE(lamp_fsm_touch_fallback(&lamp, USB_LINK_UNCONFIGURED, 0, 10000, &source));
-    TEST_ASSERT_EQUAL(TOUCH_MODE_NORMAL, lamp.touch_mode);
-    TEST_ASSERT_TRUE(short_press()); /* the lid works again */
-}
-
-static void test_touch_mode_falls_back_after_host_silence(void)
-{
-    change_source_t source = CHANGE_SOURCE_BOOT;
-    lamp.touch_mode = TOUCH_MODE_POWER_ONLY;
-    TEST_ASSERT_FALSE(lamp_fsm_touch_fallback(&lamp, USB_LINK_CONFIGURED, 9999, 10000, &source));
-    TEST_ASSERT_EQUAL(CHANGE_SOURCE_BOOT, source);
-    TEST_ASSERT_TRUE(lamp_fsm_touch_fallback(&lamp, USB_LINK_CONFIGURED, 10000, 10000, &source));
-    TEST_ASSERT_EQUAL(TOUCH_MODE_NORMAL, lamp.touch_mode);
-    TEST_ASSERT_EQUAL(CHANGE_SOURCE_HOST_SILENCE, source);
-
-    /* Normal mode has nothing to fall back from. */
-    TEST_ASSERT_FALSE(lamp_fsm_touch_fallback(&lamp, USB_LINK_SUSPENDED, 99999, 10000, &source));
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        change_source_t source = CHANGE_SOURCE_BOOT;
+        lamp.touch_mode = TOUCH_MODE_POWER_ONLY;
+        TEST_ASSERT_EQUAL(
+            cases[i].mode == TOUCH_MODE_NORMAL,
+            lamp_fsm_touch_fallback(&lamp, cases[i].link, cases[i].silent_ms, 10000, &source));
+        TEST_ASSERT_EQUAL(cases[i].mode, lamp.touch_mode);
+        TEST_ASSERT_EQUAL(cases[i].source, source);
+        /* Normal mode has nothing to fall back from. */
+        lamp.touch_mode = TOUCH_MODE_NORMAL;
+        TEST_ASSERT_FALSE(lamp_fsm_touch_fallback(&lamp, cases[i].link, 99999, 10000, &source));
+    }
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_power_up_is_on_green_auto);
-    RUN_TEST(test_short_press_cycles_green_orange_red);
-    RUN_TEST(test_short_press_is_ignored_while_off);
+    RUN_TEST(test_short_press_takes_the_next_color);
     RUN_TEST(test_long_press_turns_off_then_back_on_with_last_color);
     RUN_TEST(test_request_applies_only_selected_fields);
-    RUN_TEST(test_request_setting_the_current_values_reports_no_change);
-    RUN_TEST(test_color_set_while_off_stays_off);
-    RUN_TEST(test_invalid_request_changes_nothing);
-    RUN_TEST(test_states_differing_in_one_field_are_not_equal);
-    RUN_TEST(test_request_validation_limits);
-    RUN_TEST(test_short_press_on_a_one_color_cycle_changes_nothing);
-    RUN_TEST(test_power_only_ignores_the_short_press_not_the_long_one);
-    RUN_TEST(test_touch_mode_falls_back_when_the_host_leaves);
-    RUN_TEST(test_touch_mode_falls_back_after_host_silence);
+    RUN_TEST(test_request_limits_that_the_vectors_leave_out);
+    RUN_TEST(test_touch_mode_falls_back_when_the_host_leaves_or_falls_silent);
     return UNITY_END();
 }

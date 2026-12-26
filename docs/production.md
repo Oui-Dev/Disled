@@ -10,8 +10,13 @@ board takes about 30 seconds.
 - **The repository and Rust**, through `rustup` at the pinned version
   ([CONTRIBUTING.md](../CONTRIBUTING.md#before-you-start)), to build the
   tool.
-- **wchisp.** `cargo install wchisp@0.3.0 --locked` puts it on the PATH.
-  `--wchisp` gives another one.
+- **wchisp**, at the version that the app ships. From the root of the
+  repository, this puts it on the PATH; `--wchisp` gives another one.
+
+  ```sh
+  cargo install "wchisp@$(cat app/src-tauri/third-party/wchisp/VERSION)" --locked
+  ```
+
 - **Bootloader access**, once per computer. On Windows, install the WinUSB
   driver with Zadig
   ([flashing.md](flashing.md#first-time-on-windows-install-the-winusb-driver)).
@@ -23,7 +28,12 @@ board takes about 30 seconds.
   the [releases page](https://github.com/Oui-Dev/Disled/releases)),
   download the release build `disled-fw-X.Y.Z.hex` and its signature
   `disled-fw-X.Y.Z.hex.sig` into the same folder. The tool flashes only a
-  release build signed with the update key.
+  release build signed with the update key, never a `-debug.hex`, and
+  checks the file again before each board.
+- **No other lamp, and Disled closed.** Unplug your own lamp, which the
+  tool would test in place of the board. Quit the app from its tray icon:
+  it sends its own commands to every lamp, and the tool could take their
+  replies for its own.
 
 ## Run
 
@@ -45,7 +55,7 @@ Stop with Ctrl+C. The log already holds every finished board.
 1. Plug the board in with **BOOT** held, the only way a blank board starts
    its bootloader. The tool finds the bootloader and flashes the board: it
    erases the whole flash, as the app does, then writes, verifies and
-   restarts.
+   restarts. It refuses to flash while another lamp is plugged in.
 2. The lamp starts its firmware. The tool checks what it reports
    (`INFO`): the version of the release, a release build, protocol 3.
 3. **Self-test.** The lamp shows red, green, blue and warm white, 1.5 s
@@ -57,7 +67,8 @@ Stop with Ctrl+C. The log already holds every finished board.
    board, and the tool waits for the next one.
 
 A board plugged in without BOOT starts its firmware, if it has one. The
-tool says so: unplug it and plug it in again with BOOT held.
+tool says that a lamp runs its firmware: unplug it and plug it in again
+with BOOT held.
 
 ## Second pass
 
@@ -90,6 +101,7 @@ otherwise:
 | Failure | Check |
 |---|---|
 | The bootloader does not show up | Hold BOOT while plugging in, and use a cable that carries data. On Windows, check the WinUSB driver: the tool says when it is missing. |
+| Another lamp is plugged in | Unplug it, and the board too, then plug the board in again with BOOT held. The tool flashed nothing. |
 | wchisp error | Plug the board in again with BOOT held. Flashing again is harmless. |
 | The lamp does not start | Press RESET, or plug it in again. |
 | Wrong firmware | The lamp does not run the given release. Check the file and flash again. |

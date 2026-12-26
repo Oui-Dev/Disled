@@ -4,7 +4,7 @@
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
  * State shared by the application modules (app.c, app_host.c,
- * app_console.c). Nothing outside src/app includes this file.
+ * app_console.c). Outside src/app, only its tests include this file.
  */
 #ifndef DISLED_APP_CONTEXT_H
 #define DISLED_APP_CONTEXT_H
@@ -13,7 +13,6 @@
 #include <stdint.h>
 
 #include "alert.h"
-#include "auto_off.h"
 #include "brightness.h"
 #include "bsp/bsp_fault.h"
 #include "disled_types.h"
@@ -55,7 +54,6 @@ typedef struct {
     uint8_t alert_done_seq; /* the ALERT_DONE waiting to be sent: seq and reason */
     uint8_t alert_done_reason;
     bool alert_report;
-    auto_off_t auto_off;
     bool touch_report;        /* a short press waits for its TOUCH */
     uint32_t touch_report_ms; /* when task_touch() saw its release */
 } app_context_t;
@@ -74,17 +72,13 @@ static inline bool app_request_allowed(const lamp_request_t *request)
            palette_defined(&app.palette, request->color);
 }
 
-/* The chromaticity of the slot shown, for STATE: as the host set it, or
- * that of a built-in color. */
-xy16_t app_lamp_xy(void);
-
 /* The brightness level to apply, per mille, after the lamp's brightness
  * settings as they are at the call. */
 uint16_t app_level_permille(void);
 
 /* Sets or empties (0, 0) a custom slot. An emptied color leaves the touch
  * cycle, and the lamp showing it goes to the first color of the cycle. */
-bool app_set_color(uint32_t slot, xy16_t color);
+void app_set_color(uint32_t slot, xy16_t color);
 
 /* False if a slot of the cycle holds no color. */
 bool app_set_touch_cycle(const touch_cycle_t *cycle);
@@ -92,6 +86,9 @@ bool app_set_touch_cycle(const touch_cycle_t *cycle);
 /* Starts `count` breaths, or replaces the running alert; 0 stops it. No
  * alert while the lamp is off. ALERT_DONE then carries `seq`. */
 proto_status_t app_alert(uint8_t seq, uint8_t count, uint16_t period_ms);
+
+/* The lamp turns itself off after `wait_ms` without a host or a touch. */
+void app_set_auto_off(uint32_t wait_ms);
 
 /* Starts the self-test; its result is reported to the host with `seq`.
  * Never while one runs: the host gets BUSY instead. */

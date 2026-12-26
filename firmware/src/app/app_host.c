@@ -6,10 +6,10 @@
 #include "app_host.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 #include "app_config.h"
 #include "app_context.h"
-#include "bsp/board.h"
 #include "bsp/bsp.h"
 #include "bsp/bsp_uid.h"
 #include "host_notify.h"
@@ -29,16 +29,21 @@ static uint16_t subticks_to_ticks(uint16_t subticks)
     return (uint16_t)((subticks + PWM_DITHER_SUBTICKS / 2u) / PWM_DITHER_SUBTICKS);
 }
 
-static host_notify_state_t observe(void)
+static proto_state_t observe(void)
 {
-    const host_notify_state_t content = {
-        .lamp = app.lamp,
-        .applied_percent = brightness_level_percent(&app.brightness, app.lamp.brightness_mode,
-                                                    app.lamp.manual_level),
-        .link = app.link,
-        .xy = app_lamp_xy(),
+    const proto_state_t state = {
+        .on = app.lamp.on,
+        .color = app.lamp.color,
+        .brightness_mode = (uint8_t)app.lamp.brightness_mode,
+        .manual_level = app.lamp.manual_level,
+        .applied_level = brightness_level_percent(&app.brightness, app.lamp.brightness_mode,
+                                                  app.lamp.manual_level),
+        .link = (uint8_t)app.link,
+        .source = (uint8_t)app.source,
+        .touch_mode = (uint8_t)app.lamp.touch_mode,
+        .xy = app.palette.slots[app.lamp.color].xy,
     };
-    return content;
+    return state;
 }
 
 /* Power-only touch needs a host that drives the lamp (APP_HOST_SILENCE_MS). */
@@ -53,24 +58,35 @@ static void check_touch_mode(uint32_t now_ms)
 
 static void observe_changes(void)
 {
-    const host_notify_state_t now = observe();
-    if (now.link == USB_LINK_UNCONFIGURED) {
-        /* A suspended host still waits for the result; the next one never asked. */
-        app.self_test_report = false;
-        app.alert_report = false;
-    }
-    host_notify_observe(&s_notify, &now, app.source);
+    const proto_state_t now = observe();
+    host_notify_observe(&s_notify, &now);
 }
 
-/* Sends the current state; `seq` is the request it answers (0: none). */
-static void send_state(uint8_t seq, uint32_t now_ms)
+static void begin(proto_report_t *message, uint8_t type, uint8_t seq, size_t length)
 {
-    const proto_state_t state = host_notify_state(&s_notify);
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_state(payload, seq, &state);
-    if (usb_hid_send(payload)) {
+    /* An initializer would clear only the member of the union that it names. */
+    memset(message, 0, sizeof *message);
+    message->type = type;
+    message->seq = seq;
+    message->length = (uint8_t)length;
+}
+
+static bool send(const proto_report_t *message, uint32_t now_ms)
+{
+    if (!usb_hid_send(message)) {
+        return false;
+    }
+    if (message->type == PROTO_MSG_STATE) {
         host_notify_state_sent(&s_notify, now_ms);
     }
+    return true;
+}
+
+/* `seq` is the command it answers (0: none). */
+static void write_state(proto_report_t *message, uint8_t seq)
+{
+    begin(message, PROTO_MSG_STATE, seq, sizeof message->body.state);
+    message->body.state = s_notify.seen;
 }
 
 static uint32_t capabilities(void)
@@ -85,84 +101,55 @@ static uint32_t capabilities(void)
     return caps;
 }
 
-static void send_info(uint8_t seq)
+static void write_info(proto_report_t *message, uint8_t seq)
 {
-    proto_info_t info = {
-        .fw_major = DISLED_FW_VERSION_MAJOR,
-        .fw_minor = DISLED_FW_VERSION_MINOR,
-        .fw_patch = DISLED_FW_VERSION_PATCH,
+    proto_info_t *info = &message->body.info;
+    begin(message, PROTO_MSG_INFO, seq, sizeof *info);
+    *info = (proto_info_t){
+        .protocol = { PROTO_VERSION_MAJOR, PROTO_VERSION_MINOR },
+        .firmware = { DISLED_FW_VERSION_MAJOR, DISLED_FW_VERSION_MINOR, DISLED_FW_VERSION_PATCH },
         .board_revision = BOARD_REVISION,
         .capabilities = capabilities(),
-        .reset_cause = bsp_reset_cause(),
+        .reset_cause = (uint8_t)bsp_reset_cause(),
         .flags = (uint8_t)(app.fault.valid ? PROTO_INFO_FLAG_FAULT : 0u),
-        .fault_mcause = app.fault.mcause,
-        .fault_mepc = app.fault.mepc,
-        .fw_version = DISLED_FW_VERSION_STRING,
+        .fault = { app.fault.mcause, app.fault.mepc },
     };
 #if DISLED_DEBUG
-    info.flags |= PROTO_INFO_FLAG_DEBUG_BUILD;
+    info->flags |= PROTO_INFO_FLAG_DEBUG_BUILD;
 #endif
-    bsp_uid_read(info.uid);
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_info(payload, seq, &info);
-    (void)usb_hid_send(payload);
+    bsp_uid_read(info->uid);
+    strncpy(info->firmware_version, DISLED_FW_VERSION_STRING, sizeof info->firmware_version);
 }
 
-static void send_ack(uint8_t seq, uint8_t command_type)
-{
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_ack(payload, seq, command_type);
-    (void)usb_hid_send(payload);
-}
-
-static void send_error(uint8_t seq, uint8_t command_type, proto_status_t error)
-{
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_error(payload, seq, command_type, error);
-    (void)usb_hid_send(payload);
-}
-
-static void send_diagnostics(uint8_t seq)
-{
-    proto_diagnostics_t diagnostics;
-    app_diagnostics(&diagnostics);
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_diagnostics(payload, seq, &diagnostics);
-    (void)usb_hid_send(payload);
-}
-
-static void send_self_test_result(void)
+static void send_self_test_result(uint32_t now_ms)
 {
     const self_test_t *test = &app.self_test;
-    const proto_self_test_result_t result = {
+    proto_report_t message;
+    begin(&message, PROTO_MSG_SELF_TEST_RESULT, app.self_test_seq,
+          sizeof message.body.self_test_result);
+    message.body.self_test_result = (proto_self_test_result_t){
         .results = test->results,
         .lux_centi = test->lux_centi,
         .touch_baseline = test->touch_baseline,
         .touch_peak_permille = test->touch_peak_permille,
     };
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_self_test_result(payload, app.self_test_seq, &result);
-    if (usb_hid_send(payload)) {
-        app.self_test_report = false;
-    }
+    app.self_test_report = !send(&message, now_ms);
 }
 
-static void send_alert_done(void)
+static void send_alert_done(uint32_t now_ms)
 {
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_alert_done(payload, app.alert_done_seq, app.alert_done_reason);
-    if (usb_hid_send(payload)) {
-        app.alert_report = false;
-    }
+    proto_report_t message;
+    begin(&message, PROTO_MSG_ALERT_DONE, app.alert_done_seq, sizeof message.body.alert_done);
+    message.body.alert_done.reason = app.alert_done_reason;
+    app.alert_report = !send(&message, now_ms);
 }
 
-static void send_touch(void)
+static void send_touch(uint32_t now_ms)
 {
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_touch(payload, PROTO_PRESS_SHORT);
-    if (usb_hid_send(payload)) {
-        app.touch_report = false;
-    }
+    proto_report_t message;
+    begin(&message, PROTO_MSG_TOUCH, 0, sizeof message.body.touch);
+    message.body.touch.press = PROTO_PRESS_SHORT;
+    app.touch_report = !send(&message, now_ms);
 }
 
 /* A short press goes out before the STATE of the color it changed. It waits
@@ -176,7 +163,7 @@ static void report_touch(uint32_t now_ms)
         time_elapsed_ms(now_ms, app.touch_report_ms) >= APP_TOUCH_FRESH_MS) {
         app.touch_report = false;
     } else if (usb_hid_idle()) {
-        send_touch();
+        send_touch(now_ms);
     }
 }
 
@@ -199,114 +186,104 @@ static bool busy_with_self_test(uint8_t type)
     }
 }
 
-/* ACK, or the error of a command the lamp refused. */
-static void send_outcome(const proto_command_t *command, proto_status_t status)
+/* `reply` holds the ACK, which a command with another answer replaces. */
+static proto_status_t execute(const proto_report_t *command, proto_report_t *reply, uint32_t now_ms)
 {
-    if (status == PROTO_OK) {
-        send_ack(command->seq, command->type);
-    } else {
-        send_error(command->seq, command->type, status);
-    }
-}
+    const proto_body_t *body = &command->body;
+    const uint8_t seq = command->seq;
 
-static void handle_command(const uint8_t payload[PROTO_REPORT_SIZE], uint32_t now_ms)
-{
-    s_host_seen_ms = now_ms; /* any command is a heartbeat */
-    proto_command_t command;
-    const proto_status_t status = proto_decode_command(payload, &command);
-    if (status != PROTO_OK) {
-        send_error(command.seq, command.type, status);
-        return;
-    }
-    if (busy_with_self_test(command.type)) {
-        send_error(command.seq, command.type, PROTO_ERR_BUSY);
-        return;
-    }
-
-    switch (command.type) {
+    switch (command->type) {
         case PROTO_CMD_GET_INFO:
-            send_info(command.seq);
+            write_info(reply, seq);
             break;
         case PROTO_CMD_GET_STATE:
             observe_changes();
-            send_state(command.seq, now_ms);
+            write_state(reply, seq);
             break;
         case PROTO_CMD_SET_STATE:
-            if (!app_request_allowed(&command.body.set_state)) {
-                send_error(command.seq, command.type, PROTO_ERR_BAD_VALUE);
-                break;
+            if (!app_request_allowed(&body->set_state)) {
+                return PROTO_ERR_BAD_VALUE;
             }
-            app_apply_request(&command.body.set_state);
+            app_apply_request(&body->set_state);
             /* The answer is the new state; it also serves as the
              * notification of the change. */
             observe_changes();
-            send_state(command.seq, now_ms);
+            write_state(reply, seq);
             break;
         case PROTO_CMD_SET_COLOR:
-            send_outcome(&command,
-                         app_set_color(command.body.set_color.slot, command.body.set_color.color)
-                             ? PROTO_OK
-                             : PROTO_ERR_BAD_VALUE);
+            app_set_color(body->set_color.slot, body->set_color.xy);
             break;
-        case PROTO_CMD_GET_COLOR: {
-            uint8_t reply[PROTO_REPORT_SIZE];
-            proto_encode_color(reply, command.seq, command.body.color_slot,
-                               palette_color(&app.palette, command.body.color_slot));
-            (void)usb_hid_send(reply);
+        case PROTO_CMD_GET_COLOR:
+            begin(reply, PROTO_MSG_COLOR, seq, sizeof reply->body.color);
+            reply->body.color.slot = body->get_color.slot;
+            reply->body.color.xy = app.palette.slots[body->get_color.slot].xy;
             break;
-        }
         case PROTO_CMD_SET_TOUCH_CYCLE:
-            send_outcome(&command, app_set_touch_cycle(&command.body.touch_cycle)
-                                       ? PROTO_OK
-                                       : PROTO_ERR_BAD_VALUE);
+            if (!app_set_touch_cycle(&body->set_touch_cycle)) {
+                return PROTO_ERR_BAD_VALUE;
+            }
             break;
-        case PROTO_CMD_GET_TOUCH_CYCLE: {
-            uint8_t reply[PROTO_REPORT_SIZE];
-            proto_encode_touch_cycle(reply, command.seq, &app.cycle);
-            (void)usb_hid_send(reply);
+        case PROTO_CMD_GET_TOUCH_CYCLE:
+            begin(reply, PROTO_MSG_TOUCH_CYCLE, seq, sizeof reply->body.touch_cycle);
+            reply->body.touch_cycle = app.cycle;
             break;
-        }
-        case PROTO_CMD_GET_GAMUT: {
-            uint8_t reply[PROTO_REPORT_SIZE];
-            proto_encode_gamut(reply, command.seq, app_led_gamut);
-            (void)usb_hid_send(reply);
+        case PROTO_CMD_GET_GAMUT:
+            begin(reply, PROTO_MSG_GAMUT, seq, sizeof reply->body.gamut);
+            reply->body.gamut = (proto_gamut_t){
+                .red = app_led_gamut[LED_CHANNEL_RED],
+                .green = app_led_gamut[LED_CHANNEL_GREEN],
+                .blue = app_led_gamut[LED_CHANNEL_BLUE],
+            };
             break;
-        }
         case PROTO_CMD_ALERT:
-            send_outcome(&command, app_alert(command.seq, command.body.alert.count,
-                                             command.body.alert.period_ms));
-            break;
+            return app_alert(seq, body->alert.count, body->alert.period_ms);
         case PROTO_CMD_SET_TELEMETRY:
-            host_notify_set_telemetry(&s_notify, command.body.telemetry_period_ms, now_ms);
-            send_ack(command.seq, command.type);
+            host_notify_set_telemetry(&s_notify, body->set_telemetry.period_ms, now_ms);
             break;
         case PROTO_CMD_RESET:
-            send_ack(command.seq, command.type);
             s_reset_pending = true;
             s_reset_at_ms = now_ms + APP_RESET_DELAY_MS;
             break;
         case PROTO_CMD_SET_AUTO_BIAS:
-            brightness_set_auto_bias(&app.brightness, command.body.auto_bias);
-            send_ack(command.seq, command.type);
+            brightness_set_auto_bias(&app.brightness, body->set_auto_bias.bias);
             break;
         case PROTO_CMD_SET_TOUCH_SENSITIVITY:
             /* Never busy: it changes nothing the lamp shows, and the
              * self-test then judges the touch as the user set it. */
-            touch_detector_set_sensitivity(&app.touch, command.body.touch_sensitivity);
-            send_ack(command.seq, command.type);
+            touch_detector_set_sensitivity(&app.touch, body->set_touch_sensitivity.percent);
             break;
         case PROTO_CMD_GET_DIAGNOSTICS:
-            send_diagnostics(command.seq);
+            begin(reply, PROTO_MSG_DIAGNOSTICS, seq, sizeof reply->body.diagnostics);
+            app_diagnostics(&reply->body.diagnostics);
             break;
         case PROTO_CMD_SELF_TEST:
-            app_start_self_test(command.seq);
-            send_ack(command.seq, command.type);
+            app_start_self_test(seq);
             break;
         default:
-            /* Unreachable: every command the decoder accepts has its case. */
-            send_error(command.seq, command.type, PROTO_ERR_UNKNOWN_COMMAND);
-            break;
+            /* Unreachable: proto_check_command() refuses any other command. */
+            return PROTO_ERR_UNKNOWN_COMMAND;
     }
+    return PROTO_OK;
+}
+
+static void handle_command(const proto_report_t *command, uint32_t now_ms)
+{
+    s_host_seen_ms = now_ms; /* any command is a heartbeat */
+    proto_report_t reply;
+    begin(&reply, PROTO_MSG_ACK, command->seq, sizeof reply.body.ack);
+    reply.body.ack.command = command->type;
+
+    proto_status_t status = proto_check_command(command);
+    if (status == PROTO_OK) {
+        status =
+            busy_with_self_test(command->type) ? PROTO_ERR_BUSY : execute(command, &reply, now_ms);
+    }
+    if (status != PROTO_OK) {
+        begin(&reply, PROTO_MSG_ERROR, command->seq, sizeof reply.body.error);
+        reply.body.error.command = command->type;
+        reply.body.error.error = (uint8_t)status;
+    }
+    (void)send(&reply, now_ms);
 }
 
 static void send_telemetry(uint32_t now_ms)
@@ -315,7 +292,9 @@ static void send_telemetry(uint32_t now_ms)
     if (!usb_hid_idle() || !host_notify_take_telemetry(&s_notify, now_ms)) {
         return;
     }
-    const proto_telemetry_t telemetry = {
+    proto_report_t message;
+    begin(&message, PROTO_MSG_TELEMETRY, 0, sizeof message.body.telemetry);
+    message.body.telemetry = (proto_telemetry_t){
         .uptime_ms = now_ms,
         .touch_raw = touch_detector_raw(&app.touch),
         .touch_value = touch_detector_value(&app.touch),
@@ -330,25 +309,24 @@ static void send_telemetry(uint32_t now_ms)
                   subticks_to_ticks(app.duty[LED_CHANNEL_BLUE]) },
         .led_current_ma_x10 = (uint16_t)led_output_estimate_ma_x10(&app.output),
         .cap_ma = led_output_cap_ma(&app.output),
-        .link = app.link,
+        .link = (uint8_t)app.link,
         .level_permille = app_level_permille(),
     };
-    uint8_t payload[PROTO_REPORT_SIZE];
-    proto_encode_telemetry(payload, &telemetry);
-    (void)usb_hid_send(payload);
+    (void)send(&message, now_ms);
 }
 
 void app_host_init(void)
 {
-    const host_notify_state_t now = observe();
+    const proto_state_t now = observe();
     host_notify_init(&s_notify, &now, APP_AUTO_LEVEL_NOTIFY_MS);
+    s_reset_pending = false;
 }
 
 void app_host_task(uint32_t now_ms)
 {
-    uint8_t payload[PROTO_REPORT_SIZE];
-    while (usb_hid_receive(payload)) {
-        handle_command(payload, now_ms);
+    proto_report_t message;
+    while (usb_hid_receive(&message)) {
+        handle_command(&message, now_ms);
     }
 
     check_touch_mode(now_ms);
@@ -356,16 +334,17 @@ void app_host_task(uint32_t now_ms)
     report_touch(now_ms);
     /* Until the way is clear, the changes merge and go out as one STATE. */
     if (usb_hid_idle() && host_notify_state_due(&s_notify, now_ms)) {
-        send_state(0, now_ms);
+        write_state(&message, 0);
+        (void)send(&message, now_ms);
     }
 
     send_telemetry(now_ms);
 
     if (app.self_test_report && app.link == USB_LINK_CONFIGURED) {
-        send_self_test_result();
+        send_self_test_result(now_ms);
     }
     if (app.alert_report && app.link == USB_LINK_CONFIGURED) {
-        send_alert_done();
+        send_alert_done(now_ms);
     }
 
     if (s_reset_pending && time_reached(now_ms, s_reset_at_ms)) {

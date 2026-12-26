@@ -3,7 +3,7 @@
 #
 # Build and check tools of the firmware (README.md). With no [build-system],
 # uv installs only the tools, never this project. The format requires a
-# version; the firmware version comes from the git tags (scripts/version.py).
+# version; that of the firmware is in version.txt.
 # The floors of requires-python and required-version are security pins:
 # raise them, never lower them.
 
@@ -14,7 +14,7 @@ description = "Build and check tools of the Disled firmware"
 requires-python = ">=3.14.10"
 dependencies = [
     "platformio==6.2.0",
-    "clang-format==23.1.5",
+    "clang-format==23.1.8",
 ]
 
 [tool.uv]

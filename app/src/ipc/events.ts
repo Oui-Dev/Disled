@@ -5,21 +5,22 @@
 
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import type { Ref } from 'vue';
-import type { Connection } from '@/bindings/Connection';
+import { type ShallowRef, shallowRef } from 'vue';
 import type { ControlStatus } from '@/bindings/ControlStatus';
 import type { FirmwareStatus } from '@/bindings/FirmwareStatus';
 import type { Frame } from '@/bindings/Frame';
+import type { Lamp } from '@/bindings/Lamp';
 import type { Locale } from '@/bindings/Locale';
+import type { Page } from '@/bindings/Page';
 import type { Palette } from '@/bindings/Palette';
 import type { PluginView } from '@/bindings/PluginView';
 import type { Settings } from '@/bindings/Settings';
 import type { UpdateStatus } from '@/bindings/UpdateStatus';
 
 interface Events {
-  /** The lamp was found or lost (device.rs). */
-  'device-connection': Connection;
-  /** A message from the lamp. */
+  /** The lamp, its connection and its state (lamp.rs). */
+  'lamp-changed': Lamp;
+  /** Any other message of the lamp, such as its telemetry. */
   'device-message': Frame;
   /** A report from a version 3 lamp that the backend could not decode. */
   'device-protocol-error': string;
@@ -31,16 +32,17 @@ interface Events {
   'locale-changed': Locale;
   /** The source the lamp follows, the call, the integrations on offer (control.rs). */
   'control-changed': ControlStatus;
-  /** The plugins, after any change (plugins/mod.rs). No event carries a token. */
   'plugins-changed': PluginView[];
   'update-status': UpdateStatus;
   'firmware-status': FirmwareStatus;
+  /** The page to show, for a main window already open. */
+  'window-page': Page;
 }
 
 /**
  * Calls `handler` with the payload of each `event` sent to every window or to
  * this one. A listener of any target would also get those sent to another
- * window, as the telemetry for Diagnostics.
+ * window, as the telemetry for the main one.
  */
 export function on<E extends keyof Events>(
   event: E,
@@ -49,40 +51,41 @@ export function on<E extends keyof Events>(
   return getCurrentWebviewWindow().listen<Events[E]>(event, ({ payload }) => handler(payload));
 }
 
-/**
- * Keeps a value of the backend current in this window, for a window that
- * starts after the last `event`: `apply` gets the answer of `read`, then
- * each event. Every change comes with the event, so once one is heard the
- * events keep the value current, and the answer, which may be older, is
- * dropped.
- */
-export async function follow<E extends keyof Events>(
-  event: E,
-  apply: (payload: Events[E]) => void,
-  read: () => Promise<Events[E]>,
-): Promise<void> {
-  let heard = false;
-  await on(event, (payload) => {
-    heard = true;
-    apply(payload);
-  });
-  const current = await read();
-  if (!heard) {
-    apply(current);
-  }
+interface BackendValue<T> {
+  value: ShallowRef<T>;
+  ready: Promise<void>;
 }
 
-/** Follows `event` into the window's copy of a backend value, as `follow` does. */
-export function mirror<E extends keyof Events>(
-  copy: Ref<Events[E] | null>,
+/**
+ * The copy of a backend value that a store keeps: `initial` until the first
+ * answer, `ready`. Every change comes with the event, so once one is heard,
+ * the answer of `read`, which may be older, is dropped.
+ */
+export function useBackendValue<E extends keyof Events>(
   event: E,
   read: () => Promise<Events[E]>,
-): Promise<void> {
-  return follow(
-    event,
-    (payload) => {
-      copy.value = payload;
-    },
-    read,
-  );
+): BackendValue<Events[E] | null>;
+export function useBackendValue<E extends keyof Events>(
+  event: E,
+  read: () => Promise<Events[E]>,
+  initial: Events[E],
+): BackendValue<Events[E]>;
+export function useBackendValue<E extends keyof Events>(
+  event: E,
+  read: () => Promise<Events[E]>,
+  initial: Events[E] | null = null,
+): BackendValue<Events[E] | null> {
+  const value = shallowRef(initial) as ShallowRef<Events[E] | null>;
+  async function start(): Promise<void> {
+    let heard = false;
+    await on(event, (payload) => {
+      heard = true;
+      value.value = payload;
+    });
+    const current = await read();
+    if (!heard) {
+      value.value = current;
+    }
+  }
+  return { value, ready: start() };
 }

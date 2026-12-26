@@ -32,6 +32,11 @@
 #define LED_LIGHT_TICKS 128u /* whole ticks in a light table */
 #define LED_OFFSET_MIN  (-1024)
 
+/* Timer ticks per PWM period that the light tables were measured at: 20 kHz,
+ * above any audible capacitor whine, as TIM3 runs at 72 MHz (bsp.c). */
+#define LED_PWM_PERIOD 3600u
+#define LED_DUTY_FULL  (LED_PWM_PERIOD * PWM_DITHER_SUBTICKS)
+
 /* The white of the calibration, D65: x 0.3127 and y 0.3290, times XY_ONE. */
 #define LED_WHITE_X 20493u
 #define LED_WHITE_Y 21561u
@@ -68,25 +73,7 @@ bool led_cal_xy_valid(xy16_t xy);
  * saturated. Black for anything but a chromaticity, no color included. */
 rgb16_t led_cal_drive(const led_color_cal_t *cal, xy16_t xy);
 
-/* The duty, in sub-ticks, nearest to `light` (0 to LED_LIGHT_FULL) on a
- * channel whose 100 % duty is `full` sub-ticks. Nearer to dark than to the
- * first light of the table, no pulse at all. */
-uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light, uint16_t full);
-
-/* The light in LU of a duty in sub-ticks, as the dithering shows it. */
-uint32_t led_cal_light(const led_light_cal_t *cal, uint16_t duty);
-
-/* A bound, in sub-ticks, on what a duty from led_cal_duty can exceed light *
- * full / LED_LIGHT_FULL: what the current cap must allow for above the
- * light. */
-uint16_t led_cal_excess(const led_light_cal_t *cal, uint16_t full);
-
-/* The table starts at 0, never decreases and meets its linear part, and the
- * offset is in range. */
-bool led_cal_light_valid(const led_light_cal_t *cal);
-
-/* The magnitudes of each row of the matrix add up to 32767 at most, and each
- * row is above 0 for the white: what led_cal_drive needs. */
-bool led_cal_color_valid(const led_color_cal_t *cal);
+/* The duty, in sub-ticks, nearest to `light` (0 to LED_LIGHT_FULL). */
+uint16_t led_cal_duty(const led_light_cal_t *cal, uint32_t light);
 
 #endif /* DISLED_LED_CAL_H */

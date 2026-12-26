@@ -7,6 +7,8 @@
 
 #include <stddef.h>
 
+#include "led_cal.h"
+
 uint16_t power_cap_ma(const power_config_t *config, usb_link_t link, uint16_t override_ma)
 {
     if (link == USB_LINK_SUSPENDED) {
@@ -25,14 +27,13 @@ uint16_t power_cap_ma(const power_config_t *config, usb_link_t link, uint16_t ov
     }
 }
 
-uint32_t power_duty_ma_x10(const power_config_t *config, const uint16_t duty[LED_CHANNEL_COUNT],
-                           uint16_t full)
+uint32_t power_duty_ma_x10(const power_config_t *config, const uint16_t duty[LED_CHANNEL_COUNT])
 {
     /* duty <= 65535 and every current <= POWER_MAX_MA: 3 * 65535 * 1000 * 10
-     * < 2^32. */
+     * < 2^31. */
     uint32_t sum = 0;
     for (size_t c = 0; c < LED_CHANNEL_COUNT; c++) {
         sum += (uint32_t)duty[c] * config->full_scale_ma[c] * 10u;
     }
-    return (sum + full / 2u) / full;
+    return (sum + LED_DUTY_FULL - 1u) / LED_DUTY_FULL;
 }

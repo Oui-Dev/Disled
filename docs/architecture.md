@@ -15,7 +15,7 @@ The lamp owns its state. The touch changes it locally, the host reads and
 changes it, and the lamp notifies every change. [behavior.md](behavior.md)
 specifies the behavior itself. The lamp keeps nothing across a restart:
 the desktop app sends it the custom colors, the touch cycle and its settings
-at every connection. While the lamp follows an integration, and during a
+at every connection. While the lamp follows a plugin, and during a
 call, the app chooses its color.
 
 ## Firmware
@@ -24,12 +24,12 @@ call, the app chooses its color.
 
 | Layer | Path | Depends on | Role |
 |---|---|---|---|
-| Application | `src/app/` | everything below | wiring, scheduling, host protocol, debug commands, tunables |
-| Diagnostics | `src/diag/` | usb, core | logs and line console over CDC (debug builds) |
+| Application | `src/app/` | everything below | wiring, scheduling, alerts and auto-off, host protocol, debug commands, tunables; tested on faked hardware |
+| Diagnostics | `src/diag/` | usb, core | line console over CDC (debug builds) |
 | USB | `src/usb/` | bsp, TinyUSB, core | descriptors, link state, HID queues, CDC stream |
 | Drivers | `src/drivers/` | bsp, SDK | LED PWM, TouchKey, I2C, VEML7700 |
 | Board support | `src/bsp/` | SDK | pin map, clocks, time base, watchdog, unique ID, faults |
-| Core | `lib/disled_core/` | C library only | every decision, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, protocol codec and the messages the lamp sends on its own, self-test, auto-off, scheduler, formatter, assertions |
+| Core | `lib/disled_core/` | C library only | the logic, without I/O, unit tested: lamp state machine, touch, brightness, color and LED output, the reports of the protocol and the messages the lamp sends on its own, self-test; and the formatter of the debug console |
 
 Only `src/bsp/ch32.h` includes the vendor device header. The core never
 includes an SDK header, so it builds natively and runs under Unity in CI.
@@ -39,13 +39,14 @@ includes an SDK header, so it builds natively and runs under Unity in CI.
 ```
 TIM3 CC4 interrupt (1 kHz, fixed PWM phase) ─> TouchKey sample ─> queue
                                                                     │
-main loop ── touch task ─> touch_gate (closed while the lamp breathes) ─> touch_detector
-                             ─> short/long press ─> lamp_fsm: touch cycle, touch mode
-                             ─> finger on the lid ─> auto_off
-          ── ALS task (100 ms) ─> VEML7700 count at one range, every 400 ms
+main loop ── touch task ─> touch_detector
+                             ─> short/long press, but during an alert
+                                     ─> lamp_fsm: touch cycle, touch mode
+                             ─> finger on the lid ─> the auto-off waits again
+          ── ALS task ─> VEML7700 count at one range, every 400 ms
                                      ─> lux ─> brightness
-          ── output task (10 ms) ─> auto_off, palette, color calibration ─> led_output:
-                                     level, fade, alert or warning breath, power cap,
+          ── output task (10 ms) ─> auto-off, palette ─> led_output:
+                                     level, fade, alert breath, power cap,
                                      light tables ─> duties in 1/16 tick ─> led_pwm
           ── usb task ─> TinyUSB, link state (unconfigured/configured/suspended)
           ── host task ─> commands, STATE notifications, telemetry, end of an
@@ -59,14 +60,14 @@ TIM3 update interrupt (20 kHz, every PWM period) ─> dithers the duties
 
 ### Concurrency
 
-The firmware runs bare metal, in one cooperative loop driven by a
-table-based scheduler (`lib/disled_core/scheduler`). Interrupt handlers
+The firmware runs bare metal, in one cooperative loop (`app_poll` in
+`src/app/app.c`), whose tasks each run to completion. Interrupt handlers
 keep their work short:
 
 | Interrupt | Work |
 |---|---|
-| SysTick, 1 kHz | millisecond counter, arms the next TouchKey sample |
-| TIM3 update, 20 kHz | dithers the three LED duties into whole ticks for the next period |
+| SysTick, 1 kHz | millisecond counter |
+| TIM3 update, 20 kHz | dithers the three LED duties into whole ticks for the next period, arms a TouchKey sample every 20 periods |
 | TIM3 channel 4 | one TouchKey measurement (about 5 µs), pushed to a lock-free queue |
 | USB (three vectors, one handler) | TinyUSB event capture; during suspend, first restores the full clock (EXTI line 18, USB wake-up) |
 | HardFault, NMI | saves `mcause`, `mepc`, `mtval` in backup registers, resets |
@@ -94,16 +95,15 @@ nests.
 - **Watchdog.** The loop feeds the independent watchdog (1 s) only after
   every task has run. The longest task took 0.5 ms when measured during
   development, 1.7 ms on the suspend clock: well within that second.
-- **Faults are reported.** A crash or a failed `DISLED_ASSERT` leaves its
-  cause in the backup registers, then the chip resets. A failed assertion
-  shows as `mcause` 0x0A55nnnn, nnnn being its source line. The next boot
-  reports the fault in `INFO` and in `DIAGNOSTICS`. `DIAGNOSTICS` also
-  counts boots, watchdog resets and faults since power-up, and gives the
-  smallest stack margin (the boot fills the stack with a pattern) and error
-  counters.
-- **Crystal failure.** The firmware detects a failed crystal. It then keeps
-  USB off, since the clock would be out of tolerance, and still runs the
-  lamp locally.
+- **Faults are reported.** A crash leaves its cause in the backup registers,
+  then the chip resets. The next boot reports the fault in `INFO` and in
+  `DIAGNOSTICS`. `DIAGNOSTICS` also counts boots, watchdog resets and faults
+  since power-up, and gives the smallest stack margin (the boot fills the
+  stack with a pattern) and error counters.
+- **Crystal failure.** When the crystal does not start, the PLL takes the
+  internal oscillator, at the same 144 MHz: the lamp works as usual, touch and
+  colors included, but USB stays off, since this clock is out of its
+  tolerance. A crystal that fails as the host wakes up gets a second try.
 - **The host may vanish.** HID does not tell the lamp when a host stops.
   A lamp left in power-only mode falls back to normal touch on its own
   ([behavior.md](behavior.md#touch)).
@@ -147,14 +147,14 @@ none, so a measured table per channel (`led_cal`) turns light into duty.
 The table holds the measured light of every pulse length up to 128 ticks,
 and a straight line beyond. The dithering mixes two neighbouring lengths
 linearly, so the table inverts exactly. The fade mixes light, the alert
-breath scales it, and the current cap scales the three channels alike, from
-a bound that the duties cannot exceed.
+breath scales it, and the current cap scales the three channels alike until
+the current of the duties fits.
 
-The palette (`palette`) holds the four built-in colors and the custom ones
-that the host sets, all at full brightness; the level then scales their
-light, level 1 % showing 3 % of perceived brightness (`color_level_shown`).
-The built-in colors are LED drives, given with the chromaticity of their
-light. A custom color comes as a CIE 1931 chromaticity, x and y, and a 3x3
+The palette (`palette`) holds the LED drive and the chromaticity of the four
+built-in colors and of the custom ones that the host sets, all at full
+brightness; the level then scales their light, level 1 % showing 3 % of
+perceived brightness (`color_level_shown`). The built-in colors are given
+with both. A custom color comes as a CIE 1931 chromaticity, x and y, and a 3x3
 matrix (`led_cal_drive`) turns x, y and 1 − x − y into the light of the
 three LEDs that has that very chromaticity, without a division: the scale
 of the product drops out when the largest channel goes back to full light.
@@ -164,7 +164,8 @@ which keeps its hue. The matrix and the tables come from a measured calibration
 ([bringup.md](bringup.md#led-calibration)). An alert (`alert`) moves the
 perceived brightness of the lamp color along a smoothstep, after the fade,
 up from a dim lamp and down from a bright one. The warning of the auto-off
-(`auto_off`) breathes the same way.
+is such an alert, which the application starts by itself and whose last
+breath turns the lamp off.
 
 ### Touch detection
 
@@ -183,24 +184,28 @@ does not pull it down.
 
 The sensitivity correction of the host multiplies the press, release and
 rise thresholds by `(100 − percent) / 100`; a change during a press waits
-for its release. During an alert or the warning of the auto-off,
-`touch_gate` keeps feeding the detector but passes no gesture, nor the
+for its release. During an alert, the warning of the auto-off included, the
+touch task keeps feeding the detector but drops its gestures, and the
 release of a press that outlived the breaths.
 
 ### Testing
 
-- `pio test -e native` runs one Unity suite per core module
+- `pio test -e native` runs one Unity suite per core module but the formatter
   (`firmware/test/test_<module>`), the touch detector on synthetic signals
   (mains hum, drift, objects, finger at power-up, hand resting near the
   lid, sensitivity).
 - `test_app_config` checks the shipped configuration (`app_config.c`) the
-  same way: the light tables and the color matrix pass the boot checks,
-  the dimmest level lights every channel of a built-in color, the colors
-  keep to the cap, each built-in color is the drive of its chromaticity,
-  the corners of the gamut light each LED alone, and the touch settings
-  behave on the measured board.
-- The protocol tests check the codec byte for byte against
-  `protocol/vectors/v3.json`, the same file the app tests use.
+  same way: the light tables and the color matrix hold what the code relies
+  on without a check at boot, the dimmest level lights every channel of a
+  built-in color, each built-in color is the drive of its chromaticity, the
+  corners of the gamut light each LED alone, and the touch settings behave on
+  the measured board.
+- `pio test -e native_app` runs the application itself, `app.c` and
+  `app_host.c`, on faked hardware (`firmware/test/test_app`): scenarios of
+  [behavior.md](behavior.md), seen from the host, the lid and the LED.
+- The structs of `protocol.h` are the bytes of the wire. The protocol tests
+  check them byte for byte against `protocol/vectors/v3.json`, the same file
+  the app tests use.
 - `pio check` runs cppcheck on `src/` and the core, in both builds, at every
   severity.
 - [bringup.md](bringup.md) lists the checks on a real board.
@@ -212,67 +217,144 @@ the [plugins](plugins/README.md) and the updates. The windows, in Vue
 (`app/src`), show what it tells them and send what the user asks. USB
 stays in Rust because the macOS web view has no WebHID, and because a
 connection owned by the backend keeps working while every window is
-hidden. [app/README.md](../app/README.md#layout) lists the modules.
+hidden. The header of each file of the backend says what it does.
 
 ### Threads
 
 Tauri runs the windows (`windows.rs`), the tray (`tray.rs`) and the
-commands of the windows (`main.rs`) on its main thread, or on its async
+commands of the windows (`commands/`) on its main thread, or on its async
 runtime for the async commands. The app adds:
 
 | Thread | Module | Owns |
 |---|---|---|
-| `disled-usb` | `device.rs` | the lamp through hidapi: discovery, reconnection, a queue of commands, the heartbeat, the messages decoded by `crates/disled-protocol`, and after the INFO of a version 3 lamp its settings, colors and touch cycle again ([connection](../protocol/README.md#connection)) |
+| `disled-usb` | `device.rs` | the lamp through hidapi: discovery, reconnection, a queue of commands, the heartbeat, the messages decoded by `crates/disled-protocol` |
 | `disled-mic` | `calls/` | the reading of the microphone in use, while the control wants it |
-| `disled-updates` | `updates.rs` | the checks of the app and of the firmware, at start-up then daily |
 | `disled-firmware` | `firmware.rs` | a lamp install: download, signature check, then wchisp (`crates/disled-flash`) |
-| `disled-plugin-<id>` | `plugins/process.rs` | the program of a plugin, its pipes and its restarts |
-| tasks on the async runtime | `plugins/http.rs`, `plugins/mod.rs` | the local server of the plugins, and the states whose time runs out |
+| tasks on the async runtime | `plugins/mod.rs` | the host of the plugins (`plugins/host.rs`): their approvals, their states and their settings |
+| | `plugins/process.rs` | the program of a plugin, one task each: its pipes and its restarts |
+| | `plugins/http.rs` | the local server of the plugins |
+| | `updates.rs` | the checks of the app, of the firmware and of the plugins that came from the catalog, at start-up then daily, and the install of an app update |
+| | `published.rs` | the events of the values that the windows follow |
+| | `lamp.rs` | the tray and the state that the plugins read of the lamp, worked out again when the lamp, the palette, the language, the control or the lamp update changes |
 
-What they share lives in the objects that Tauri manages, each behind a
-lock of its own: the settings, the palette, the control, the host of the
-plugins, the status of the updates. The USB worker takes its commands
-through a queue.
+What they share lives in the objects that Tauri manages. The lamp, the
+status of the control, the settings, the palette, the language, the plugins
+and the status of both updates are each a `Published` value (`published.rs`):
+a change from any thread reaches the windows through one task, so that they
+end on the last one. The control has a lock of its own.
+
+The USB worker knows the protocol only. It takes its commands through a
+queue, and tells the app what happens through a callback, `lamp::on_event`,
+on its own thread. After the INFO of a version 3 lamp, that callback queues
+the settings, the colors and the touch cycle again
+([connection](../protocol/README.md#connection)). The control does it too
+after a self-test, when the lamp refused a change meanwhile. The tests run
+the worker on a port of their own, in place of the lamp.
+
+An app update restarts the app, so the backend refuses one while a lamp is
+being flashed, and a flash while an app update is being installed. Likewise,
+Quit opens the page Maintenance while a lamp is being flashed, instead of
+ending the app (`windows::quit`).
 
 ### Events
 
-The backend tells every window of a change through Tauri events:
-`device-connection`, `device-message` (the telemetry to the Diagnostics
-window only), `device-protocol-error`, `settings-changed`,
-`colors-changed`, `locale-changed`, `control-changed`, `plugins-changed`
-(with no token), `update-status` and `firmware-status`. A window that opens
-reads each value once, then follows its event (`follow` in
-`src/ipc/events.ts`). A window that shows the lamp also asks it for its
-INFO, its GAMUT and its STATE (`src/stores/lamp.ts`).
+The backend tells every window of a change through Tauri events, each with
+the whole value: `lamp-changed` (the connection or why there is none, the
+INFO, the GAMUT and the STATE), `control-changed`, `settings-changed`,
+`colors-changed`, `locale-changed`, `plugins-changed`,
+`update-status` and `firmware-status`. A window reads each value once, then
+follows its event (`useBackendValue` in `src/ipc/events.ts`), and never asks
+the lamp for what the backend knows.
+
+Two events carry what streams: `device-message`, the other messages of the
+lamp, such as the diagnostics, the self-test results and the refusals of the
+commands of the windows, with the telemetry to the main window only, and
+`device-protocol-error`. `window-page` tells the main window, already open,
+which page to show.
+
+### Windows
+
+There are two windows (`windows.rs`): the popup, `popup`, which hides when it
+loses the focus, and the main window, `main`, which opens on demand on one of
+its pages (`Page`) and holds everything else. Each has one file of
+permissions (`capabilities/`), as short as it can be: whatever goes outside
+the app, such as a link or a folder, goes through a command of the backend,
+which keeps the addresses. The menu of the tray (`tray.rs`) says what the
+lamp shows and why, and chooses its color like the popup does. Its items
+change in place; it is built again only when the list of the colors or the
+language changes, since a new menu closes the one that is open. When the main window closes, the preview of the
+editor and the telemetry stop, and a lamp update that still waits for the
+bootloader is cancelled; a flash under way goes on, and the result of one
+that ended is forgotten.
+
+### Log
+
+The backend writes `Disled.log` in the log folder of the app, through the
+`log` crate (`logs.rs`), in local time: the start, the lamp found or lost,
+the calls that begin, the updates, the failures and the panics. The windows
+write nothing there. Whatever happens to that file, the app starts and goes on
+without it.
 
 ### Control
 
-`control.rs` decides what the app sets on the lamp beyond the choices of
-the user: the source the lamp follows, the user or one integration; the
-power-only touch while an integration drives the lamp, kept by a command
-every 3 s; the color of its state, as often as
-[states](plugins/states.md#states) allows, and shown in slot 14 when it is
-a chromaticity of the plugin itself; the color of a call; the alerts of the
-plugins; and the lamp handed back to its own colors, cycle and sensitivity
-when the app quits.
+`control.rs` alone decides which color the lamp has to show. The first of
+these that applies wins:
+
+1. the color that the editor previews, in slot 15;
+2. while the lamp follows a plugin, the color of its state, as often as
+   [states](plugins/states.md#states) allows, and in slot 14 when it is a
+   chromaticity of the plugin itself;
+3. in manual mode, the color of a call, until the call ends or the user
+   chooses a color;
+4. the color of the user: the one last chosen in the app, or with a short
+   touch.
+
+The color of the user is the one that the others give back: at the end of
+the preview or of the call, back to manual mode, and when the app quits or
+restarts for an update.
+Turning the lamp off or on chooses no color. The plugin that the user chose
+stays saved while it is away, turned off or waiting for an approval: the lamp
+goes back to the user, then follows it again once it is back. One made for an
+earlier Disled stays on offer without a color, so that the popup tells that it
+needs an update. Choosing a color or manual mode forgets the plugin, as does
+its removal.
+
+The control also keeps the touch in power-only mode while a plugin
+drives the lamp, with a command every 3 s, sends the alerts of the plugins,
+and hands the lamp back to its own cycle and sensitivity when the app quits.
 Its core, `Control::step`, is pure: it turns an `Input`, such as a STATE of
 the lamp, a choice in the popup, the state of a plugin or the start of a
 call, into effects. `control::input` runs it under a lock, from whatever
-thread, then carries out the effects: commands for the USB worker, the
-heartbeat, the microphone monitor. The host of the plugins works the same
-way: a change leaves what the app must do in an outbox (`plugins/host.rs`),
-which `plugins/mod.rs` carries out.
+thread, and carries out the effects under it too, in their order: commands
+for the USB worker, the heartbeat, the microphone monitor.
+
+### Plugins
+
+One task owns the host of the plugins (`plugins/mod.rs`), so it has no lock.
+It takes, one at a time, the jobs of the rest of the app, the events of the
+local server, what the programs say, and the end of the time of a state. A
+change leaves what the app must do in an outbox, which the task alone empties
+before it takes the next one: the control, the settings, then the answer to
+whoever asked. The views of the windows follow at most every 250 ms. The host
+itself, `plugins/host.rs`, is pure, but for the files that it reads and the
+programs that it starts.
+
+The task never waits. A program that has to stop does so on its own task, and
+tells its end: only then may the same plugin start another. An import, an
+update or a removal takes several jobs, since it waits for that end and moves
+files in between. The plugin is held from the first job to the last: no scan
+of the folder reads it, and its program does not start.
 
 ### Front end
 
-Every window loads the same page, `src/App.vue`, which picks the view of
-its window label and starts the Pinia stores of that view (`src/stores`).
-The stores reach the backend through `src/ipc`, typed commands and events,
-with the types that ts-rs writes from the Rust ones (`src/bindings`). The
-components only render the stores and send intentions, such as "choose
-this color" or "follow this integration". The messages of both languages
-live in `src/locales`, which the backend also reads for the tray and the
-window titles (`i18n.rs`).
+Both windows load the same page, `src/App.vue`, which picks the view of
+its window label. Each Pinia store (`src/stores`) starts at its first use
+in a window. The stores reach the backend through `src/ipc`, typed commands
+and events, with the types that ts-rs writes from the Rust ones
+(`src/bindings`). The components only render the stores and send
+intentions, such as "choose this color" or "follow this plugin". The
+messages of both languages live in `src/locales`, which the backend also
+reads for the tray (`i18n.rs`).
 
 ## Production tool
 

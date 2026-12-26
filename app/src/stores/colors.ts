@@ -6,7 +6,7 @@
 // them to the lamp; every window keeps a copy, refreshed by `colors-changed`.
 
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import type { LampColor } from '@/bindings/LampColor';
 import type { Palette } from '@/bindings/Palette';
 import type { Xy } from '@/bindings/Xy';
@@ -19,7 +19,7 @@ import {
   colorsSaveCustom,
   colorsSetCycle,
 } from '@/ipc/commands';
-import { mirror } from '@/ipc/events';
+import { useBackendValue } from '@/ipc/events';
 import { cssOf } from '@/utils/color';
 import { BUILT_IN_COLORS, CUSTOM_MAX } from '@/utils/lamp';
 import { useErrorStore } from './errors';
@@ -30,7 +30,6 @@ export interface ShownColor {
   name: string;
   /** A CSS color. */
   swatch: string;
-  builtIn: boolean;
   /** The chromaticity of a custom color, null for a built-in one. */
   xy: Xy | null;
 }
@@ -50,7 +49,6 @@ export function builtInColors(palette: Palette | null): ShownColor[] {
     slot,
     name: palette?.names[slot] ?? defaultName(slot),
     swatch: color.swatch,
-    builtIn: true,
     xy: null,
   }));
 }
@@ -61,7 +59,6 @@ export function customColors(palette: Palette | null): ShownColor[] {
     slot: color.slot,
     name: color.name,
     swatch: cssOf(color.xy),
-    builtIn: false,
     xy: color.xy,
   }));
 }
@@ -75,7 +72,7 @@ export const useColorsStore = defineStore('colors', () => {
   const errors = useErrorStore();
 
   /** Null until the backend answers. */
-  const palette = ref<Palette | null>(null);
+  const { value: palette, ready } = useBackendValue('colors-changed', colorsGet);
 
   const builtIn = computed(() => builtInColors(palette.value));
   const custom = computed(() => customColors(palette.value));
@@ -92,6 +89,7 @@ export const useColorsStore = defineStore('colors', () => {
   }
 
   return {
+    ready,
     palette,
     builtIn,
     custom,
@@ -99,14 +97,12 @@ export const useColorsStore = defineStore('colors', () => {
     full,
     color,
     swatchOf,
-    saveCustom: (color: Parameters<typeof colorsSaveCustom>[0]) =>
-      errors.attempt(colorsSaveCustom(color)),
+    saveCustom: (...color: Parameters<typeof colorsSaveCustom>) =>
+      errors.attempt(colorsSaveCustom(...color)),
     renameOriginal: (slot: number, name: string | null) =>
       errors.attempt(colorsRenameOriginal(slot, name)),
     setCycle: (slots: number[]) => errors.attempt(colorsSetCycle(slots)),
     remove: (slot: number) => errors.attempt(colorsDelete(slot)),
     importCode: (text: string) => errors.attempt(colorsImport(text)),
-    /** Follows the backend events. Call once per window. */
-    start: () => mirror(palette, 'colors-changed', colorsGet),
   };
 });

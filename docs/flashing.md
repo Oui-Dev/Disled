@@ -11,17 +11,16 @@ never from software.
 ## From the desktop app
 
 The desktop app offers a new firmware when the connected lamp runs an older
-one, and its **Update** button guides the update in a window of its own,
-the Windows driver included ([user guide](user-guide.md#updates)). A lamp
-on firmware v2 or earlier gets the same button under "Update required". A
-lamp that no longer starts, or one that should run another version, gets its
-firmware from **Reinstall the firmware**, in the **⋮** menu of the settings
-page of the popup, where you pick the version. The app empties the whole
-flash before it writes the firmware.
+one: **Update**, on the page **Maintenance** of its main window, guides the
+update, the Windows driver included ([user guide](user-guide.md#updates)). A
+lamp on firmware v2 or earlier gets the same button. A lamp that should run
+another version gets it from **Install another version…** on the same page, and
+one that no longer starts from **Choose a version…**, which takes its place
+without a lamp. The app empties the whole flash before it writes the firmware.
 
 The rest of this page is for development and for flashing by hand, as for
 a firmware 2.x or 1.0.0, which takes a lamp back to Disled v2 or v1
-([user guide](user-guide.md#reinstall-the-firmware)).
+([user guide](user-guide.md#install-another-version)).
 
 ## Enter the bootloader
 
@@ -107,11 +106,12 @@ Type `help` for the list of commands:
 | `watch <ms>\|off` | stream touch, light (lux, count, level) and current (`watch 20`: every touch window) |
 | `cap <mA>\|off` | override the LED current cap, for the heat test of [bringup.md](bringup.md#8-heat) only |
 | `alert [breaths] [period ms]` | breathe as for an alert from the host, 3 breaths of 1.5 s by default; `alert 0` stops it |
+| `autooff <s>` | make the [auto-off](behavior.md#auto-off) come after s seconds without a host, 1 to 7200, instead of 2 h, until the lamp restarts |
 | `raw <r> <g> <b>\|off` | set the three LED duties in sub-ticks, scaled down to the current cap, for the [LED calibration](bringup.md#led-calibration) |
 | `pat <i> <r> <g> <b>\|on <n>\|off` | set entry i (0 to 31) of a pattern of PWM periods in whole ticks, then cycle its first n entries, for the LED calibration; a pattern over the current cap is refused, and a USB suspend ends it |
 
-The Diagnostics window of the desktop app shows the rest: chip, faults,
-counters and the self-test.
+The page **Maintenance** of the desktop app shows the rest: the health of the
+lamp, its test, and every counter in the **Report**.
 
 ## Troubleshooting
 

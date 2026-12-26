@@ -23,30 +23,20 @@
 
 typedef struct {
     const power_config_t *power;
-    /* One light table per channel, LED_CHANNEL_COUNT of them, or NULL for a
-     * duty proportional to the light: the tables hold only for the timer
-     * period they were measured at. */
-    const led_light_cal_t *light;
+    const led_light_cal_t *light; /* one table per channel */
     uint16_t fade_ms;
-    /* Timer ticks for 100 % duty, so that 16 times it less LED_OFFSET_MIN
-     * fits 16 bits. */
-    uint16_t pwm_period;
     /* Perceived swing of an alert breath (alert.h), per mille. */
     uint16_t alert_depth_permille;
 } led_output_config_t;
 
 typedef struct {
     bool on;
-    /* The lamp color at full brightness, as LED drive (led_cal_drive). */
+    /* The color at full brightness, as LED drive (led_cal_drive). */
     rgb16_t drive;
     uint16_t level_permille;
     usb_link_t link;
     /* Debug override of the current cap, 0 for the cap of the link. */
     uint16_t cap_override_ma;
-    /* Self-test: this drive, at the brightness it carries, instead of the
-     * lamp state, through the fade and the limit. */
-    bool show_override;
-    rgb16_t override_drive;
     /* Alert breath amplitude, 0 (none) to ALERT_AMPLITUDE_MAX, applied after the fade. */
     uint16_t breath;
 } led_output_inputs_t;
@@ -58,7 +48,6 @@ typedef struct {
     uint32_t target[LED_CHANNEL_COUNT];
     uint32_t shown[LED_CHANNEL_COUNT];   /* before the power limit */
     uint32_t visible[LED_CHANNEL_COUNT]; /* shown with the alert breath, before the power limit */
-    uint16_t excess[LED_CHANNEL_COUNT];  /* led_cal_excess of each channel */
     uint32_t fade_start_ms;
     uint16_t cap_ma;
     uint32_t estimate_ma_x10;

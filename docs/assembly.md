@@ -84,11 +84,11 @@ and the layer heights. The foot file holds the shape only.
 The buttons sit on the board, so flash it before the assembly.
 
 1. Solder CN1 onto the top side, turned as its outline on the silkscreen.
-2. In the desktop app, open **Settings**, then the **⋮** menu, **Reinstall
-   the firmware**. Keep the recommended version, plug the board in, and
-   follow the window: hold **BOOT**, press and release **RESET**, then
-   release **BOOT** ([user guide](user-guide.md#reinstall-the-firmware)).
-   On Windows, the window asks once for the driver of the update mode.
+2. In the desktop app, open the page **Maintenance**, then **Choose a
+   version…**. Keep the recommended version, plug the board in, and follow the
+   page: hold **BOOT**, press and release **RESET**, then release **BOOT**
+   ([user guide](user-guide.md#install-another-version)).
+   On Windows, the page asks once for the driver of the update mode.
 3. The lamp fades in green, and the app finds it.
 
 ## 4. Cut the copper ring
@@ -151,9 +151,9 @@ lift it.
 Plug the closed lamp into the computer.
 
 1. The lamp fades in green, and the app finds it.
-2. In the Diagnostics window, run the self-test: check the four colors,
-   then touch the lid while it glows blue. Every check passes
-   ([user guide](user-guide.md#diagnostics)).
+2. On the page **Maintenance** of the app, run the **Lamp test**: check the
+   four colors, then touch the lid while it glows blue. Every check passes
+   ([user guide](user-guide.md#health-and-measurements)).
 3. A short touch on the lid changes the color, and a 2 s touch turns the
    lamp off.
 

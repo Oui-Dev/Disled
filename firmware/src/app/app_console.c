@@ -65,7 +65,7 @@ static void cmd_state(int argc, char **argv)
                    app.lamp.on ? "on" : "off", color_name(app.lamp.color),
                    app.lamp.brightness_mode == BRIGHTNESS_MODE_AUTO ? "auto" : "manual",
                    (unsigned)app.lamp.manual_level, (unsigned)app_level_permille());
-    const xy16_t xy = app_lamp_xy();
+    const xy16_t xy = app.palette.slots[app.lamp.color].xy;
     console_printf("color slot %u = xy %u %u /65536", (unsigned)app.lamp.color, (unsigned)xy.x,
                    (unsigned)xy.y);
     console_printf(", touch %s",
@@ -79,7 +79,7 @@ static void cmd_state(int argc, char **argv)
         print_subticks(app.duty[i]);
         console_printf(i + 1u < LED_CHANNEL_COUNT ? "/" : "");
     }
-    console_printf(" of %u\r\n", (unsigned)led_pwm_period());
+    console_printf(" of %u\r\n", (unsigned)LED_PWM_PERIOD);
 }
 
 static void print_touch_sensitivity(void)
@@ -153,20 +153,16 @@ static void cmd_alert(int argc, char **argv)
 }
 
 /* Tests the auto-off without waiting 2 h. The wait starts once the host,
- * the console with it, has left. A minute at least, longer than any alert
- * of a host that leaves (task_output()). */
+ * the console with it, has left. */
 static void cmd_autooff(int argc, char **argv)
 {
-    static auto_off_config_t config; /* auto_off keeps a pointer to it */
-    const uint32_t max_s = app_auto_off_config.idle_ms / 1000u;
+    const uint32_t max_s = APP_AUTO_OFF_WAIT_MS / 1000u;
     uint32_t seconds = 0;
-    if (argc != 2 || !parse_u32(argv[1], &seconds) || seconds < 60u || seconds > max_s) {
-        console_printf("usage: autooff <60-%lu s>\r\n", (unsigned long)max_s);
+    if (argc != 2 || !parse_u32(argv[1], &seconds) || seconds == 0u || seconds > max_s) {
+        console_printf("usage: autooff <1-%lu s>\r\n", (unsigned long)max_s);
         return;
     }
-    config = app_auto_off_config;
-    config.idle_ms = seconds * 1000u;
-    auto_off_init(&app.auto_off, &config, bsp_time_ms());
+    app_set_auto_off(seconds * 1000u);
     console_printf("ok\r\n");
 }
 
@@ -182,7 +178,7 @@ static void cmd_watch(int argc, char **argv)
         return;
     }
     s_watch_period_ms = period;
-    s_watch_next_ms = 0;
+    s_watch_next_ms = bsp_time_ms();
     console_printf("raw value baseline delta(permille) state | lux count level | mA\r\n");
 }
 
@@ -206,8 +202,7 @@ static void cmd_cap(int argc, char **argv)
  * within `cap_ma`. */
 static void cap_raw(uint16_t duty[LED_CHANNEL_COUNT], uint16_t cap_ma)
 {
-    const uint16_t full = (uint16_t)(led_pwm_period() * PWM_DITHER_SUBTICKS);
-    const uint32_t estimate_x10 = power_duty_ma_x10(&app_power_config, s_raw_duty, full);
+    const uint32_t estimate_x10 = power_duty_ma_x10(&app_power_config, s_raw_duty);
     const uint32_t cap_x10 = (uint32_t)cap_ma * 10u;
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
         /* duty <= 65535 and cap_x10 <= 3000: the product fits 32 bits. */
@@ -227,7 +222,6 @@ void app_console_raw_output(uint16_t duty[LED_CHANNEL_COUNT])
 
 static void cmd_raw(int argc, char **argv)
 {
-    const uint32_t full = (uint32_t)led_pwm_period() * PWM_DITHER_SUBTICKS;
     uint32_t value[LED_CHANNEL_COUNT] = { 0 };
     if (argc == 2 && strcmp(argv[1], "off") == 0) {
         s_raw_on = false;
@@ -236,10 +230,11 @@ static void cmd_raw(int argc, char **argv)
     }
     bool parsed = argc == 1 + (int)LED_CHANNEL_COUNT;
     for (size_t i = 0; parsed && i < LED_CHANNEL_COUNT; i++) {
-        parsed = parse_u32(argv[1 + i], &value[i]) && value[i] <= full;
+        parsed = parse_u32(argv[1 + i], &value[i]) && value[i] <= LED_DUTY_FULL;
     }
     if (!parsed) {
-        console_printf("usage: raw <r> <g> <b> (sub-ticks, 0-%lu)|off\r\n", (unsigned long)full);
+        console_printf("usage: raw <r> <g> <b> (sub-ticks, 0-%lu)|off\r\n",
+                       (unsigned long)LED_DUTY_FULL);
         return;
     }
     for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
@@ -254,15 +249,14 @@ static void cmd_raw(int argc, char **argv)
  * of mA, rounded up, with `ticks` in place of entry `at`. */
 static uint32_t pattern_ma_x10(uint32_t length, size_t at, const uint16_t ticks[LED_CHANNEL_COUNT])
 {
-    const uint32_t period = led_pwm_period();
-    uint32_t sum = 0; /* 32 x 3 x 4095 x 1000 x 10 < 2^32 */
+    uint32_t sum = 0; /* 32 x 3 x 3600 x 1000 x 10 < 2^32 */
     for (size_t n = 0; n < length; n++) {
         const uint16_t *entry = (n == at) ? ticks : led_pwm_pattern_entry(n);
         for (size_t i = 0; i < LED_CHANNEL_COUNT; i++) {
             sum += (uint32_t)entry[i] * app_power_config.full_scale_ma[i] * 10u;
         }
     }
-    return (sum + length * period - 1u) / (length * period);
+    return (sum + length * LED_PWM_PERIOD - 1u) / (length * LED_PWM_PERIOD);
 }
 
 /* A pattern keeps to the cap in force, as raw does. Not led_output_cap_ma():
@@ -300,7 +294,7 @@ static void cmd_pat(int argc, char **argv)
     bool parsed = argc == 2 + (int)LED_CHANNEL_COUNT && parse_u32(argv[1], &value[0]) &&
                   value[0] < LED_PWM_PATTERN_MAX;
     for (size_t i = 0; parsed && i < LED_CHANNEL_COUNT; i++) {
-        parsed = parse_u32(argv[2 + i], &value[1 + i]) && value[1 + i] <= led_pwm_period();
+        parsed = parse_u32(argv[2 + i], &value[1 + i]) && value[1 + i] <= LED_PWM_PERIOD;
     }
     if (!parsed) {
         console_printf("usage: pat <0-%u> <r> <g> <b> (ticks)|on <length>|off\r\n",
@@ -353,6 +347,16 @@ void app_console_task(uint32_t now_ms)
         (unsigned long)(lux / 1000u), (unsigned long)(lux % 1000u), (unsigned)app.als.count,
         (unsigned)app_level_permille(), (unsigned long)(estimate / 10u),
         (unsigned long)(estimate % 10u));
+}
+
+void app_console_log_press(touch_event_t event)
+{
+    /* "I", for info: tools/touch_replay looks for "] I touch:". */
+    const uint32_t now_ms = bsp_time_ms();
+    console_printf("[%6lu.%03lu] I touch: %s press, lamp %s, color %u\r\n",
+                   (unsigned long)(now_ms / 1000u), (unsigned long)(now_ms % 1000u),
+                   event == TOUCH_EVENT_SHORT_PRESS ? "short" : "long", app.lamp.on ? "on" : "off",
+                   (unsigned)app.lamp.color);
 }
 
 #endif

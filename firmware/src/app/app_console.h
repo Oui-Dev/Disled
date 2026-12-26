@@ -14,9 +14,11 @@
 #include <stdint.h>
 
 #include "disled_types.h"
+#include "touch_detector.h"
 
 void app_console_init(void);
 void app_console_task(uint32_t now_ms);
+void app_console_log_press(touch_event_t event);
 
 /* Calibration: while "raw" is on, its duties, in sub-ticks, replace
  * `duty`, scaled down alike to the current cap of the link. */

@@ -4,12 +4,9 @@
  * Additional permission under GNU GPL version 3 section 7: see LICENSING.md.
  *
  * Application wiring: the drivers feed the core logic, which drives the
- * outputs, all run by the cooperative scheduler (data flow in
- * docs/architecture.md).
+ * outputs, in one cooperative loop (data flow in docs/architecture.md).
  */
 #include "app.h"
-
-#include <stddef.h>
 
 #include "app_config.h"
 #include "app_console.h"
@@ -19,33 +16,35 @@
 #include "bsp/bsp_power.h"
 #include "bsp/bsp_time.h"
 #include "bsp/bsp_watchdog.h"
-#include "disled_assert.h"
-#include "diag/log.h"
 #include "drivers/i2c_bus.h"
 #include "drivers/led_pwm.h"
 #include "drivers/tkey.h"
 #include "drivers/veml7700.h"
-#include "scheduler.h"
 #include "time_utils.h"
-#include "touch_gate.h"
 #include "usb/usb_device.h"
 
 app_context_t app;
 
-static touch_gate_t s_touch_gate; /* no gesture during an alert */
-static uint16_t s_usb_suspends;   /* since boot (diagnostics) */
-static uint8_t s_alert_seq;       /* seq of the ALERT command running */
+static uint32_t s_output_ms;    /* next run of task_output() */
+static bool s_breathing;        /* an alert ran at the latest touch sample */
+static uint16_t s_usb_suspends; /* since boot (diagnostics) */
+static uint8_t s_alert_seq;     /* seq of the ALERT command running */
+
+typedef struct {
+    uint32_t wait_ms;
+    uint32_t since_ms; /* the latest touch or host */
+    bool touched;      /* since the latest update */
+    bool warning;      /* the running alert is its warning */
+    bool turned_off;   /* the lamp turned itself off, and has been off ever since */
+} auto_off_t;
+
+static auto_off_t s_auto_off;
 
 void app_apply_request(const lamp_request_t *request)
 {
     if (lamp_fsm_apply(&app.lamp, request)) {
         app.source = CHANGE_SOURCE_HOST;
     }
-}
-
-xy16_t app_lamp_xy(void)
-{
-    return palette_color(&app.palette, app.lamp.color);
 }
 
 uint16_t app_level_permille(void)
@@ -58,23 +57,29 @@ uint16_t app_level_permille(void)
 
 bool app_set_touch_cycle(const touch_cycle_t *cycle)
 {
-    return touch_cycle_set(&app.cycle, cycle->slots, cycle->count, app.palette.defined);
+    /* A body may carry anything past its count. */
+    touch_cycle_t next = { .count = cycle->count };
+    for (uint32_t i = 0; i < cycle->count; i++) {
+        if (!palette_defined(&app.palette, cycle->slots[i])) {
+            return false;
+        }
+        next.slots[i] = cycle->slots[i];
+    }
+    app.cycle = next;
+    return true;
 }
 
-bool app_set_color(uint32_t slot, xy16_t color)
+void app_set_color(uint32_t slot, xy16_t color)
 {
-    if (!palette_set(&app.palette, slot, color)) {
-        return false;
-    }
+    palette_set(&app.palette, &app_led_color_cal, slot, color);
     if (palette_defined(&app.palette, slot)) {
-        return true; /* a lamp showing it fades to the new color */
+        return; /* a lamp showing it fades to the new color */
     }
     touch_cycle_remove(&app.cycle, slot);
     if (app.lamp.color == slot) {
         app.lamp.color = app.cycle.slots[0];
         app.source = CHANGE_SOURCE_HOST;
     }
-    return true;
 }
 
 /* --- Alert ----------------------------------------------------------- */
@@ -94,7 +99,11 @@ static void end_alert(uint8_t reason, uint32_t now_ms)
     }
     alert_stop(&app.alert);
     led_output_settle(&app.output, now_ms);
-    report_alert_end(reason);
+    if (s_auto_off.warning) {
+        s_auto_off.warning = false; /* no host asked for it */
+    } else {
+        report_alert_end(reason);
+    }
 }
 
 proto_status_t app_alert(uint8_t seq, uint8_t count, uint16_t period_ms)
@@ -112,13 +121,15 @@ proto_status_t app_alert(uint8_t seq, uint8_t count, uint16_t period_ms)
         led_output_settle(&app.output, now_ms);
     }
     s_alert_seq = seq;
+    s_auto_off.warning = false; /* the end of this alert keeps the lamp on */
     alert_start(&app.alert, count, period_ms, now_ms);
     return PROTO_OK;
 }
 
-/* The touch acts on nothing during an alert (task_touch()). An alert ends
- * with the lamp turned off by the host, at a USB suspend, when the self-test
- * takes the LED, and after its last breath. Returns the breath to show now. */
+/* No gesture acts during an alert (task_touch()), though a touch cuts the warning
+ * of the auto-off. An alert ends with the lamp turned off by the host, at a USB
+ * suspend, when the self-test takes the LED or the host leaves (task_usb()), and
+ * after its last breath. Returns the breath to show now. */
 static uint16_t update_alert(uint32_t now_ms, bool testing)
 {
     if (app.link == USB_LINK_SUSPENDED) {
@@ -130,34 +141,48 @@ static uint16_t update_alert(uint32_t now_ms, bool testing)
     }
     uint16_t breath;
     if (alert_update(&app.alert, now_ms, &breath)) {
-        report_alert_end(PROTO_ALERT_COMPLETED);
+        if (s_auto_off.warning) {
+            s_auto_off.warning = false;
+            s_auto_off.turned_off = true;
+            app.lamp.on = false;
+            app.source = CHANGE_SOURCE_USB; /* no host on the link for so long */
+        } else {
+            report_alert_end(PROTO_ALERT_COMPLETED);
+        }
     }
     return breath;
 }
 
 /* --- Auto-off -------------------------------------------------------- */
 
-/* Carries out what the auto-off decides; the power changes with the usual
- * fade. Returns the breath of its warning to show now. */
-static uint16_t update_auto_off(uint32_t now_ms)
+void app_set_auto_off(uint32_t wait_ms)
 {
-    uint16_t breath;
-    switch (auto_off_update(&app.auto_off, now_ms, app.link, app.lamp.on, &breath)) {
-        case AUTO_OFF_CUT:
-            led_output_settle(&app.output, now_ms);
-            break;
-        case AUTO_OFF_TURN_OFF:
-            app.lamp.on = false;
-            app.source = CHANGE_SOURCE_USB; /* no host on the link for so long */
-            break;
-        case AUTO_OFF_TURN_ON:
-            app.lamp.on = true;
-            app.source = CHANGE_SOURCE_USB; /* a host on the link again */
-            break;
-        case AUTO_OFF_NONE:
-            break;
+    s_auto_off = (auto_off_t){ .wait_ms = wait_ms, .since_ms = bsp_time_ms() };
+}
+
+/* Breaths warn first, and update_alert() turns the lamp off after the last. */
+static void update_auto_off(uint32_t now_ms)
+{
+    const bool alone = app.link == USB_LINK_UNCONFIGURED && !s_auto_off.touched;
+    s_auto_off.touched = false;
+
+    if (app.lamp.on) {
+        s_auto_off.turned_off = false;
+    } else if (s_auto_off.turned_off && app.link == USB_LINK_CONFIGURED) {
+        s_auto_off.turned_off = false;
+        app.lamp.on = true;
+        app.source = CHANGE_SOURCE_USB; /* a host on the link again */
     }
-    return breath;
+    if (!alone) {
+        s_auto_off.since_ms = now_ms; /* someone is there: the wait starts over */
+        if (s_auto_off.warning) {
+            end_alert(PROTO_ALERT_CANCELLED, now_ms);
+        }
+    } else if (app.lamp.on && !alert_running(&app.alert) &&
+               time_elapsed_ms(now_ms, s_auto_off.since_ms) >= s_auto_off.wait_ms) {
+        s_auto_off.warning = true;
+        alert_start(&app.alert, APP_AUTO_OFF_BREATHS, APP_ALERT_DEFAULT_PERIOD_MS, now_ms);
+    }
 }
 
 /* --- Tasks ----------------------------------------------------------- */
@@ -190,7 +215,7 @@ static void enter_suspend(uint32_t now_ms)
 static void leave_suspend(uint32_t now_ms)
 {
     /* The USB wake-up interrupt normally restarted the crystal already; if
-     * it failed, this tries again, since USB has no clock without it. A
+     * it failed, this tries again, since USB needs its precision. A
      * second failure goes unreported: no message could leave without USB. */
     (void)bsp_power_full_clock();
     usb_device_wake_irq(false);
@@ -217,6 +242,13 @@ static void task_usb(uint32_t now_ms)
     } else if (previous == USB_LINK_SUSPENDED) {
         leave_suspend(now_ms);
     }
+    if (link == USB_LINK_UNCONFIGURED) {
+        /* A suspended host still waits for the result; the next one never asked. */
+        end_alert(PROTO_ALERT_CANCELLED, now_ms);
+        self_test_abort(&app.self_test);
+        app.alert_report = false;
+        app.self_test_report = false;
+    }
 }
 
 static void task_touch(uint32_t now_ms)
@@ -224,15 +256,16 @@ static void task_touch(uint32_t now_ms)
     uint16_t raw;
     uint32_t sample_ms;
     while (tkey_read(&raw, &sample_ms)) {
-        /* No gesture acts during an alert or the warning of the auto-off, nor
-         * at the release of a press they covered. Both end in task_output(),
-         * between two samples. */
-        const bool breathing = alert_running(&app.alert) || auto_off_warning(&app.auto_off);
-        touch_event_t seen = TOUCH_EVENT_NONE;
-        const touch_event_t event =
-            touch_gate_feed(&s_touch_gate, &app.touch, raw, sample_ms, breathing, &seen);
+        /* No gesture acts during an alert, nor at the release of a press it covered. */
+        const bool breathing = alert_running(&app.alert);
+        if (s_breathing && !breathing) {
+            /* Before the sample, which may be the one that confirms the release. */
+            touch_detector_consume(&app.touch);
+        }
+        s_breathing = breathing;
+        const touch_event_t event = touch_detector_feed(&app.touch, raw, sample_ms);
         if (touch_detector_state(&app.touch) == TOUCH_STATE_PRESSED) {
-            auto_off_touch(&app.auto_off); /* someone is there: the lamp stays on */
+            s_auto_off.touched = true;
         }
         if (self_test_running(&app.self_test)) {
             continue; /* the self-test watches the touch signal itself */
@@ -240,9 +273,12 @@ static void task_touch(uint32_t now_ms)
         /* The host hears of every short press, even one that changes nothing,
          * as in power-only mode or during an alert. Dated by the clock of the
          * tasks, which app_host_task() reads: a sample may come later. */
-        if (seen == TOUCH_EVENT_SHORT_PRESS && app.link == USB_LINK_CONFIGURED) {
+        if (event == TOUCH_EVENT_SHORT_PRESS && app.link == USB_LINK_CONFIGURED) {
             app.touch_report = true;
             app.touch_report_ms = now_ms;
+        }
+        if (breathing) {
+            continue;
         }
         bool changed = false;
         if (event == TOUCH_EVENT_SHORT_PRESS) {
@@ -253,9 +289,9 @@ static void task_touch(uint32_t now_ms)
         }
         if (changed) {
             app.source = CHANGE_SOURCE_TOUCH;
-            LOG_INFO("touch: %s press, lamp %s, color %u",
-                     event == TOUCH_EVENT_SHORT_PRESS ? "short" : "long",
-                     app.lamp.on ? "on" : "off", (unsigned)app.lamp.color);
+#if DISLED_DEBUG
+            app_console_log_press(event);
+#endif
         }
     }
 }
@@ -301,10 +337,11 @@ static void task_als(uint32_t now_ms)
         als->errors = 0;
         als->count = count;
         als->lux_milli = veml7700_lux_milli(count);
-        brightness_update_lux(&app.brightness, als->lux_milli, now_ms);
+        brightness_update_lux(&app.brightness, als->lux_milli);
         als->read_ms = now_ms + VEML7700_INTEGRATION_MS;
         return;
     }
+    als->read_ms = now_ms + APP_ALS_ERROR_DELAY_MS;
     if (++als->errors >= APP_ALS_MAX_ERRORS) {
         /* Fixed brightness until the sensor answers again. */
         als->present = false;
@@ -313,8 +350,7 @@ static void task_als(uint32_t now_ms)
     }
 }
 
-/* Feeds the running self-test; returns the color it wants shown. */
-static rgb16_t run_self_test(uint32_t now_ms)
+static self_test_light_t run_self_test(uint32_t now_ms)
 {
     const self_test_inputs_t measurements = {
         .light_present = app.als.present,
@@ -329,7 +365,7 @@ static rgb16_t run_self_test(uint32_t now_ms)
         }
         app.self_test_report = true;
     }
-    return self_test_color(&app.self_test, now_ms);
+    return self_test_light(&app.self_test, now_ms);
 }
 
 void app_start_self_test(uint8_t seq)
@@ -342,21 +378,22 @@ void app_start_self_test(uint8_t seq)
 static void task_output(uint32_t now_ms)
 {
     const bool testing = self_test_running(&app.self_test);
-    const uint16_t warning = update_auto_off(now_ms);
-    const uint16_t alert = update_alert(now_ms, testing);
-    const led_output_inputs_t inputs = {
+    update_auto_off(now_ms);
+    const uint16_t breath = update_alert(now_ms, testing); /* may turn the lamp off */
+    led_output_inputs_t inputs = {
         .on = app.lamp.on,
-        .drive = palette_light(&app.palette, app.lamp.color, &app_led_color_cal),
+        .drive = app.palette.slots[app.lamp.color].drive,
         .level_permille = color_level_shown(app_level_permille(), APP_LED_FLOOR_PERMILLE),
         .link = app.link,
         .cap_override_ma = app.cap_override_ma,
-        .show_override = testing,
-        .override_drive = testing ? run_self_test(now_ms) : (rgb16_t){ 0, 0, 0 },
-        /* Never both: an alert ends within 50 s of its host leaving, the
-         * warning waits a minute at least, and a host that comes back cuts
-         * the warning at once. */
-        .breath = (alert > warning) ? alert : warning,
+        .breath = breath,
     };
+    if (testing) {
+        const self_test_light_t test = run_self_test(now_ms);
+        inputs.on = true;
+        inputs.drive = test.drive;
+        inputs.level_permille = test.level_permille;
+    }
     led_output_update(&app.output, &inputs, now_ms, app.duty);
 #if DISLED_DEBUG
     app_console_raw_output(app.duty);
@@ -372,9 +409,7 @@ void app_diagnostics(proto_diagnostics_t *diagnostics)
         .boots = stats.boots,
         .watchdog_resets = stats.watchdog_resets,
         .faults = stats.faults,
-        .fault_mcause = stats.last.mcause,
-        .fault_mepc = stats.last.mepc,
-        .fault_mtval = stats.last.mtval,
+        .last_fault = { stats.last.mcause, stats.last.mepc, stats.last.mtval },
         .stack_free_min = bsp_stack_free_min(),
         .i2c_errors = i2c_bus_error_count(),
         .light_sensor_probes = app.als.probes,
@@ -388,22 +423,7 @@ void app_diagnostics(proto_diagnostics_t *diagnostics)
     };
 }
 
-static scheduler_task_t tasks[] = {
-    { 0, task_usb, 0 },
-    { 0, task_touch, 0 },
-    { APP_ALS_PERIOD_MS, task_als, 0 },
-    { APP_OUTPUT_PERIOD_MS, task_output, 0 },
-    { 0, app_host_task, 0 },
-#if DISLED_DEBUG
-    { 0, app_console_task, 0 },
-#endif
-};
-
-#define TASK_COUNT (sizeof tasks / sizeof tasks[0])
-
 /* --- Start-up -------------------------------------------------------- */
-
-static led_output_config_t output_config; /* led_output keeps a pointer to it */
 
 void app_init(const fault_record_t *fault)
 {
@@ -411,18 +431,8 @@ void app_init(const fault_record_t *fault)
 
     /* LED first, dark: from here on only led_output drives it, apart from
      * the calibration commands of the debug console. */
-    led_pwm_init(APP_PWM_FREQUENCY_HZ);
-    DISLED_ASSERT(led_cal_color_valid(&app_led_color_cal));
-    /* The light tables hold only for the period they were measured at: on
-     * the slower clock of a failed crystal, the duty follows the light. */
-    output_config = (led_output_config_t){
-        .power = &app_power_config,
-        .light = (led_pwm_period() == APP_LED_CAL_PERIOD) ? app_led_light_cal : NULL,
-        .fade_ms = APP_LED_FADE_MS,
-        .pwm_period = led_pwm_period(),
-        .alert_depth_permille = APP_ALERT_DEPTH_PERMILLE,
-    };
-    led_output_init(&app.output, &output_config);
+    led_pwm_init();
+    led_output_init(&app.output, &app_led_output_config);
 
     lamp_fsm_init(&app.lamp);
     app.source = CHANGE_SOURCE_BOOT;
@@ -430,13 +440,13 @@ void app_init(const fault_record_t *fault)
     touch_cycle_init(&app.cycle);
     brightness_init(&app.brightness, &app_brightness_config);
     self_test_init(&app.self_test, &app_self_test_config);
-    auto_off_init(&app.auto_off, &app_auto_off_config, bsp_time_ms());
+    app_set_auto_off(APP_AUTO_OFF_WAIT_MS);
 
     i2c_bus_init(APP_I2C_SPEED_HZ);
     als_probe(&app.als, bsp_time_ms(), APP_ALS_FIRST_RETRY_MS);
 
     touch_detector_init(&app.touch, &app_touch_config);
-    touch_gate_init(&s_touch_gate);
+    s_breathing = false;
     tkey_init(&app_tkey_config);
     tkey_start();
 
@@ -446,15 +456,30 @@ void app_init(const fault_record_t *fault)
 #if DISLED_DEBUG
     app_console_init();
 #endif
+    s_output_ms = bsp_time_ms();
 
     bsp_watchdog_start(APP_WATCHDOG_MS);
 }
 
+void app_poll(uint32_t now_ms)
+{
+    task_usb(now_ms);
+    task_touch(now_ms);
+    task_als(now_ms);
+    if (time_reached(now_ms, s_output_ms)) {
+        s_output_ms = now_ms + APP_OUTPUT_PERIOD_MS;
+        task_output(now_ms);
+    }
+    app_host_task(now_ms);
+#if DISLED_DEBUG
+    app_console_task(now_ms);
+#endif
+}
+
 void app_run(void)
 {
-    scheduler_start(tasks, TASK_COUNT, bsp_time_ms());
     for (;;) {
-        scheduler_run(tasks, TASK_COUNT, bsp_time_ms());
+        app_poll(bsp_time_ms());
         /* Every task ran in this pass: the loop is alive. */
         bsp_watchdog_feed();
         /* No WFI: in this loop the core never wakes up from it. */

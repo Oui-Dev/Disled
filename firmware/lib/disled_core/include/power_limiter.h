@@ -29,9 +29,7 @@ typedef struct {
  * USB state. */
 uint16_t power_cap_ma(const power_config_t *config, usb_link_t link, uint16_t override_ma);
 
-/* The LED current of duties in sub-ticks, in tenths of mA, for a 100 % duty
- * of `full` sub-ticks. */
-uint32_t power_duty_ma_x10(const power_config_t *config, const uint16_t duty[LED_CHANNEL_COUNT],
-                           uint16_t full);
+/* The LED current of duties in sub-ticks, in tenths of mA rounded up. */
+uint32_t power_duty_ma_x10(const power_config_t *config, const uint16_t duty[LED_CHANNEL_COUNT]);
 
 #endif /* DISLED_POWER_LIMITER_H */

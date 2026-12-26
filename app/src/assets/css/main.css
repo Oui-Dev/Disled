@@ -2,16 +2,43 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * SPDX-FileCopyrightText: 2026 The Disled contributors
  *
- * Design system of every window: Tailwind, Nuxt UI, the Montserrat font and
- * the Disled palettes (palettes.css).
+ * The theme of every window. The look of the components is in vite.config.ts.
  */
 @import 'tailwindcss';
 @import '@nuxt/ui';
-@import './palettes.css';
 
 /* fontless (vite.config.ts) bundles the font that this names. */
-@theme static {
-  --font-sans: 'Montserrat', sans-serif;
+@theme {
+  --font-sans: 'Geist', sans-serif;
+}
+
+:root {
+  --ui-radius: 0.3125rem;
+  /* Only the lamp and its measurements have a color. */
+  --ui-primary: black;
+  /* The same on a figure and on its curves. */
+  --measure-touch: var(--color-blue-500);
+  --measure-light: var(--color-yellow-600);
+  /* The placeholders and the small icons, too pale otherwise. */
+  --ui-text-dimmed: var(--ui-text-muted);
+}
+
+.dark {
+  --ui-primary: white;
+}
+
+/* Darker than in Nuxt UI: a text in these colors reads at 4.5:1, on its own tint too. */
+:root:not(.dark) {
+  --ui-success: var(--ui-color-success-800);
+  --ui-warning: var(--ui-color-warning-800);
+  --ui-error: var(--ui-color-error-700);
+}
+
+/* Nuxt UI draws the focus ring at 25 %, too pale. Outside any layer, to win over its themes. */
+*,
+::before,
+::after {
+  @apply outline-primary/50;
 }
 
 /*
@@ -23,65 +50,5 @@
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
-  }
-}
-
-@layer components {
-  /*
-   * A color swatch: a square a fifth of whose side is rounded, with a
-   * border that sets a pale color off the page.
-   */
-  .swatch {
-    @apply rounded-[20%] border border-accented;
-  }
-
-  /* The ring of a swatch whose radio is checked, within a `group`. */
-  .swatch-ring {
-    @apply ring-2 ring-transparent ring-offset-2 ring-offset-bg transition-shadow group-has-data-[state=checked]:ring-inverted;
-  }
-
-  /*
-   * The "Off" tile, in the tiles and in the row of an integration: an unlit
-   * grey square, struck through, light grey in light mode and dark grey in
-   * dark mode.
-   */
-  .swatch-off {
-    --off-fill: var(--ui-color-neutral-200);
-    --off-line: var(--ui-color-neutral-400);
-    background:
-      linear-gradient(
-        to top right,
-        transparent calc(50% - 0.75px),
-        var(--off-line) calc(50% - 0.75px) calc(50% + 0.75px),
-        transparent calc(50% + 0.75px)
-      ),
-      var(--off-fill);
-  }
-
-  .dark .swatch-off {
-    --off-fill: var(--ui-color-neutral-800);
-    --off-line: var(--ui-color-neutral-600);
-  }
-}
-
-/*
- * Nuxt UI tokens. The brand white replaces pure white for the light
- * background, the text on solid colors and the strongest text of dark mode.
- * The light background takes ink-50, the shade of the muted surface, so the
- * muted surface moves to ink-100, as in dark mode. `:root:not(.dark)` keeps
- * the light block out of dark mode, since <html> matches :root in both.
- */
-@layer theme {
-  :root:not(.dark),
-  .light {
-    --ui-bg: var(--ui-color-neutral-50);
-    --ui-bg-muted: var(--ui-color-neutral-100);
-    --ui-text-inverted: var(--ui-color-neutral-50);
-  }
-
-  .dark {
-    --ui-text-highlighted: var(--ui-color-neutral-50);
-    --ui-bg-inverted: var(--ui-color-neutral-50);
-    --ui-border-inverted: var(--ui-color-neutral-50);
   }
 }

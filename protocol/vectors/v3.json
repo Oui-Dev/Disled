@@ -4,45 +4,46 @@
     3,
     0
   ],
-  "payload_size": 63,
   "commands": [
     {
       "name": "get_info",
       "bytes": "01 01 00",
+      "seq": 1,
       "status": "ok",
-      "type": 1,
-      "seq": 1
+      "command": {
+        "kind": "get_info"
+      }
     },
     {
       "name": "get_state",
       "bytes": "02 2a 00",
+      "seq": 42,
       "status": "ok",
-      "type": 2,
-      "seq": 42
+      "command": {
+        "kind": "get_state"
+      }
     },
     {
       "name": "set_state_all_fields",
       "bytes": "03 07 06 1f 01 09 01 2a 01",
-      "status": "ok",
-      "type": 3,
       "seq": 7,
-      "set_state": {
-        "fields": 31,
+      "status": "ok",
+      "command": {
+        "kind": "set_state",
         "on": true,
         "color": 9,
-        "brightness_mode": 1,
+        "brightness_mode": "manual",
         "manual_level": 42,
-        "touch_mode": 1
+        "touch_mode": "power_only"
       }
     },
     {
       "name": "set_state_color_only_ignores_other_bytes",
       "bytes": "03 08 06 02 ff 02 ff ff ff",
-      "status": "ok",
-      "type": 3,
       "seq": 8,
-      "set_state": {
-        "fields": 2,
+      "status": "ok",
+      "command": {
+        "kind": "set_state",
         "color": 2
       },
       "canonical": false
@@ -50,235 +51,230 @@
     {
       "name": "set_state_power_off",
       "bytes": "03 09 06 01 00 00 00 00 00",
-      "status": "ok",
-      "type": 3,
       "seq": 9,
-      "set_state": {
-        "fields": 1,
+      "status": "ok",
+      "command": {
+        "kind": "set_state",
         "on": false
       }
     },
     {
       "name": "set_state_bad_color",
       "bytes": "03 0a 06 02 00 10 00 00 00",
-      "status": "bad_value",
-      "type": 3,
-      "seq": 10
+      "seq": 10,
+      "status": "bad_value"
     },
     {
       "name": "set_state_bad_level",
       "bytes": "03 0b 06 08 00 00 00 65 00",
-      "status": "bad_value",
-      "type": 3,
-      "seq": 11
+      "seq": 11,
+      "status": "bad_value"
     },
     {
       "name": "set_state_bad_power",
       "bytes": "03 0c 06 01 02 00 00 00 00",
-      "status": "bad_value",
-      "type": 3,
-      "seq": 12
+      "seq": 12,
+      "status": "bad_value"
     },
     {
       "name": "set_state_unknown_field",
       "bytes": "03 0d 06 20 00 00 00 00 00",
-      "status": "bad_value",
-      "type": 3,
-      "seq": 13
+      "seq": 13,
+      "status": "bad_value"
     },
     {
       "name": "set_state_bad_touch_mode",
       "bytes": "03 0e 06 10 00 00 00 00 02",
-      "status": "bad_value",
-      "type": 3,
-      "seq": 14
+      "seq": 14,
+      "status": "bad_value"
     },
     {
       "name": "set_state_body_of_version_1",
       "bytes": "03 0f 05 0f 01 00 00 32",
-      "status": "bad_length",
-      "type": 3,
-      "seq": 15
+      "seq": 15,
+      "status": "bad_length"
     },
     {
       "name": "set_telemetry_250ms",
       "bytes": "04 10 02 fa 00",
-      "status": "ok",
-      "type": 4,
       "seq": 16,
-      "telemetry_period_ms": 250
+      "status": "ok",
+      "command": {
+        "kind": "set_telemetry",
+        "period_ms": 250
+      }
     },
     {
       "name": "set_telemetry_too_fast",
       "bytes": "04 11 02 0a 00",
-      "status": "bad_value",
-      "type": 4,
-      "seq": 17
+      "seq": 17,
+      "status": "bad_value"
     },
     {
       "name": "reset",
       "bytes": "05 12 00",
+      "seq": 18,
       "status": "ok",
-      "type": 5,
-      "seq": 18
+      "command": {
+        "kind": "reset"
+      }
     },
     {
       "name": "set_auto_bias_minus_50",
       "bytes": "06 13 01 ce",
-      "status": "ok",
-      "type": 6,
       "seq": 19,
-      "auto_bias": -50
+      "status": "ok",
+      "command": {
+        "kind": "set_auto_bias",
+        "bias": -50
+      }
     },
     {
       "name": "set_auto_bias_too_high",
       "bytes": "06 14 01 33",
-      "status": "bad_value",
-      "type": 6,
-      "seq": 20
+      "seq": 20,
+      "status": "bad_value"
     },
     {
       "name": "get_diagnostics",
       "bytes": "07 15 00",
+      "seq": 21,
       "status": "ok",
-      "type": 7,
-      "seq": 21
+      "command": {
+        "kind": "get_diagnostics"
+      }
     },
     {
       "name": "self_test",
       "bytes": "08 16 00",
+      "seq": 22,
       "status": "ok",
-      "type": 8,
-      "seq": 22
+      "command": {
+        "kind": "self_test"
+      }
     },
     {
       "name": "reserved_09",
       "bytes": "09 17 00",
-      "status": "unknown_command",
-      "type": 9,
-      "seq": 23
+      "seq": 23,
+      "status": "unknown_command"
     },
     {
       "name": "unknown_command",
       "bytes": "7f 18 00",
-      "status": "unknown_command",
-      "type": 127,
-      "seq": 24
+      "seq": 24,
+      "status": "unknown_command"
     },
     {
       "name": "set_color",
       "bytes": "0a 19 05 04 0d 50 39 54",
-      "status": "ok",
-      "type": 10,
       "seq": 25,
-      "set_color": {
+      "status": "ok",
+      "command": {
+        "kind": "set_color",
         "slot": 4,
-        "xy": [
-          20493,
-          21561
-        ]
+        "xy": {
+          "x": 20493,
+          "y": 21561
+        }
       }
     },
     {
       "name": "set_color_zeros_empty_the_slot",
       "bytes": "0a 1a 05 0f 00 00 00 00",
-      "status": "ok",
-      "type": 10,
       "seq": 26,
-      "set_color": {
+      "status": "ok",
+      "command": {
+        "kind": "set_color",
         "slot": 15,
-        "xy": [
-          0,
-          0
-        ]
+        "xy": {
+          "x": 0,
+          "y": 0
+        }
       }
     },
     {
       "name": "set_color_at_the_edge_of_the_diagram",
       "bytes": "0a 24 05 05 30 75 d0 8a",
-      "status": "ok",
-      "type": 10,
       "seq": 36,
-      "set_color": {
+      "status": "ok",
+      "command": {
+        "kind": "set_color",
         "slot": 5,
-        "xy": [
-          30000,
-          35536
-        ]
+        "xy": {
+          "x": 30000,
+          "y": 35536
+        }
       }
     },
     {
       "name": "set_color_of_a_built_in_slot",
       "bytes": "0a 1b 05 02 0d 50 39 54",
-      "status": "bad_value",
-      "type": 10,
-      "seq": 27
+      "seq": 27,
+      "status": "bad_value"
     },
     {
       "name": "set_color_without_y",
       "bytes": "0a 1c 05 05 0d 50 00 00",
-      "status": "bad_value",
-      "type": 10,
-      "seq": 28
+      "seq": 28,
+      "status": "bad_value"
     },
     {
       "name": "set_color_beyond_the_diagram",
       "bytes": "0a 22 05 05 40 9c 30 75",
-      "status": "bad_value",
-      "type": 10,
-      "seq": 34
+      "seq": 34,
+      "status": "bad_value"
     },
     {
       "name": "set_color_bad_slot",
       "bytes": "0a 1d 05 10 0d 50 39 54",
-      "status": "bad_value",
-      "type": 10,
-      "seq": 29
+      "seq": 29,
+      "status": "bad_value"
     },
     {
       "name": "set_color_short_body",
       "bytes": "0a 1e 04 04 0d 50 39",
-      "status": "bad_length",
-      "type": 10,
-      "seq": 30
+      "seq": 30,
+      "status": "bad_length"
     },
     {
       "name": "get_color",
       "bytes": "0b 1f 01 03",
-      "status": "ok",
-      "type": 11,
       "seq": 31,
-      "color_slot": 3
+      "status": "ok",
+      "command": {
+        "kind": "get_color",
+        "slot": 3
+      }
     },
     {
       "name": "get_color_bad_slot",
       "bytes": "0b 20 01 10",
-      "status": "bad_value",
-      "type": 11,
-      "seq": 32
+      "seq": 32,
+      "status": "bad_value"
     },
     {
       "name": "get_color_without_body",
       "bytes": "0b 21 00",
-      "status": "bad_length",
-      "type": 11,
-      "seq": 33
+      "seq": 33,
+      "status": "bad_length"
     },
     {
       "name": "get_gamut",
       "bytes": "11 23 00",
+      "seq": 35,
       "status": "ok",
-      "type": 17,
-      "seq": 35
+      "command": {
+        "kind": "get_gamut"
+      }
     },
     {
       "name": "set_touch_cycle",
       "bytes": "0c 22 05 04 00 01 02 09",
-      "status": "ok",
-      "type": 12,
       "seq": 34,
-      "touch_cycle": {
-        "count": 4,
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_cycle",
         "slots": [
           0,
           1,
@@ -290,11 +286,10 @@
     {
       "name": "set_touch_cycle_of_nine_colors",
       "bytes": "0c 30 0a 09 00 01 02 03 04 05 06 07 08",
-      "status": "ok",
-      "type": 12,
       "seq": 48,
-      "touch_cycle": {
-        "count": 9,
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_cycle",
         "slots": [
           0,
           1,
@@ -311,52 +306,49 @@
     {
       "name": "set_touch_cycle_empty",
       "bytes": "0c 23 01 00",
-      "status": "bad_value",
-      "type": 12,
-      "seq": 35
+      "seq": 35,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_cycle_too_long",
       "bytes": "0c 24 0b 0a 00 01 02 03 04 05 06 07 08 09",
-      "status": "bad_value",
-      "type": 12,
-      "seq": 36
+      "seq": 36,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_cycle_with_a_color_twice",
       "bytes": "0c 25 04 03 00 01 00",
-      "status": "bad_value",
-      "type": 12,
-      "seq": 37
+      "seq": 37,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_cycle_bad_slot",
       "bytes": "0c 26 02 01 10",
-      "status": "bad_value",
-      "type": 12,
-      "seq": 38
+      "seq": 38,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_cycle_short_body",
       "bytes": "0c 27 03 03 00 01",
-      "status": "bad_length",
-      "type": 12,
-      "seq": 39
+      "seq": 39,
+      "status": "bad_length"
     },
     {
       "name": "get_touch_cycle",
       "bytes": "0d 28 00",
+      "seq": 40,
       "status": "ok",
-      "type": 13,
-      "seq": 40
+      "command": {
+        "kind": "get_touch_cycle"
+      }
     },
     {
       "name": "alert_3_breaths_of_1300ms",
       "bytes": "0e 29 03 03 14 05",
-      "status": "ok",
-      "type": 14,
       "seq": 41,
-      "alert": {
+      "status": "ok",
+      "command": {
+        "kind": "alert",
         "count": 3,
         "period_ms": 1300
       }
@@ -364,10 +356,10 @@
     {
       "name": "alert_stop",
       "bytes": "0e 2a 03 00 00 00",
-      "status": "ok",
-      "type": 14,
       "seq": 42,
-      "alert": {
+      "status": "ok",
+      "command": {
+        "kind": "alert",
         "count": 0,
         "period_ms": 0
       }
@@ -375,238 +367,245 @@
     {
       "name": "alert_period_too_short",
       "bytes": "0e 2b 03 03 f3 01",
-      "status": "bad_value",
-      "type": 14,
-      "seq": 43
+      "seq": 43,
+      "status": "bad_value"
     },
     {
       "name": "alert_period_too_long",
       "bytes": "0e 2c 03 03 89 13",
-      "status": "bad_value",
-      "type": 14,
-      "seq": 44
+      "seq": 44,
+      "status": "bad_value"
     },
     {
       "name": "alert_too_many_breaths",
       "bytes": "0e 2d 03 0b 14 05",
-      "status": "bad_value",
-      "type": 14,
-      "seq": 45
+      "seq": 45,
+      "status": "bad_value"
     },
     {
       "name": "alert_short_body",
       "bytes": "0e 2e 02 03 14",
-      "status": "bad_length",
-      "type": 14,
-      "seq": 46
+      "seq": 46,
+      "status": "bad_length"
     },
     {
       "name": "reserved_0f",
       "bytes": "0f 2f 00",
-      "status": "unknown_command",
-      "type": 15,
-      "seq": 47
+      "seq": 47,
+      "status": "unknown_command"
     },
     {
       "name": "set_touch_sensitivity_plus_30",
       "bytes": "10 31 01 1e",
-      "status": "ok",
-      "type": 16,
       "seq": 49,
-      "touch_sensitivity": 30
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_sensitivity",
+        "percent": 30
+      }
     },
     {
       "name": "set_touch_sensitivity_minus_50",
       "bytes": "10 32 01 ce",
-      "status": "ok",
-      "type": 16,
       "seq": 50,
-      "touch_sensitivity": -50
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_sensitivity",
+        "percent": -50
+      }
     },
     {
       "name": "set_touch_sensitivity_plus_50",
       "bytes": "10 33 01 32",
-      "status": "ok",
-      "type": 16,
       "seq": 51,
-      "touch_sensitivity": 50
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_sensitivity",
+        "percent": 50
+      }
     },
     {
       "name": "set_touch_sensitivity_too_high",
       "bytes": "10 34 01 33",
-      "status": "bad_value",
-      "type": 16,
-      "seq": 52
+      "seq": 52,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_sensitivity_too_low",
       "bytes": "10 35 01 cd",
-      "status": "bad_value",
-      "type": 16,
-      "seq": 53
+      "seq": 53,
+      "status": "bad_value"
     },
     {
       "name": "set_touch_sensitivity_short_body",
       "bytes": "10 36 00",
-      "status": "bad_length",
-      "type": 16,
-      "seq": 54
+      "seq": 54,
+      "status": "bad_length"
     },
     {
       "name": "set_touch_sensitivity_ignores_extra_bytes",
       "bytes": "10 37 02 f6 ff",
-      "status": "ok",
-      "type": 16,
       "seq": 55,
-      "touch_sensitivity": -10,
+      "status": "ok",
+      "command": {
+        "kind": "set_touch_sensitivity",
+        "percent": -10
+      },
       "canonical": false
     }
   ],
   "messages": [
     {
       "name": "state_after_touch",
-      "kind": "state",
+      "bytes": "82 00 0e 34 12 01 01 00 32 1e 01 01 00 c1 93 60 64",
       "seq": 0,
-      "state": {
+      "message": {
+        "kind": "state",
         "state_seq": 4660,
         "on": true,
         "color": 1,
-        "brightness_mode": 0,
+        "brightness_mode": "auto",
         "manual_level": 50,
-        "applied_percent": 30,
-        "link": 1,
-        "source": 1,
-        "touch_mode": 0,
-        "xy": [
-          37825,
-          25696
-        ]
-      },
-      "bytes": "82 00 0e 34 12 01 01 00 32 1e 01 01 00 c1 93 60 64"
+        "applied_level": 30,
+        "link": "configured",
+        "source": "touch",
+        "touch_mode": "normal",
+        "xy": {
+          "x": 37825,
+          "y": 25696
+        }
+      }
     },
     {
       "name": "state_custom_color_power_only",
-      "kind": "state",
+      "bytes": "82 09 0e 07 00 01 09 01 64 64 01 02 01 00 40 b8 1e",
       "seq": 9,
-      "state": {
+      "message": {
+        "kind": "state",
         "state_seq": 7,
         "on": true,
         "color": 9,
-        "brightness_mode": 1,
+        "brightness_mode": "manual",
         "manual_level": 100,
-        "applied_percent": 100,
-        "link": 1,
-        "source": 2,
-        "touch_mode": 1,
-        "xy": [
-          16384,
-          7864
-        ]
-      },
-      "bytes": "82 09 0e 07 00 01 09 01 64 64 01 02 01 00 40 b8 1e"
+        "applied_level": 100,
+        "link": "configured",
+        "source": "host",
+        "touch_mode": "power_only",
+        "xy": {
+          "x": 16384,
+          "y": 7864
+        }
+      }
     },
     {
       "name": "state_touch_back_to_normal_after_host_silence",
-      "kind": "state",
+      "bytes": "82 00 0e 08 00 01 00 00 32 2a 01 05 00 14 26 3c b4",
       "seq": 0,
-      "state": {
+      "message": {
+        "kind": "state",
         "state_seq": 8,
         "on": true,
         "color": 0,
-        "brightness_mode": 0,
+        "brightness_mode": "auto",
         "manual_level": 50,
-        "applied_percent": 42,
-        "link": 1,
-        "source": 5,
-        "touch_mode": 0,
-        "xy": [
-          9748,
-          46140
-        ]
-      },
-      "bytes": "82 00 0e 08 00 01 00 00 32 2a 01 05 00 14 26 3c b4"
+        "applied_level": 42,
+        "link": "configured",
+        "source": "host_silence",
+        "touch_mode": "normal",
+        "xy": {
+          "x": 9748,
+          "y": 46140
+        }
+      }
     },
     {
       "name": "info",
-      "kind": "info",
+      "bytes": "81 01 38 03 00 03 00 00 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 00 00 00 00 00 00 00 00 00 33 2e 30 2e 30",
       "seq": 1,
-      "info": {
+      "message": {
+        "kind": "info",
         "protocol": [
           3,
           0
         ],
-        "fw_major": 3,
-        "fw_minor": 0,
-        "fw_patch": 0,
+        "firmware": [
+          3,
+          0,
+          0
+        ],
+        "firmware_version": "3.0.0",
         "board_revision": 4,
-        "uid": "0102030405060708090a0b0c",
-        "capabilities": 7133,
-        "reset_cause": 1,
-        "flags": 0,
-        "fault_mcause": 0,
-        "fault_mepc": 0,
-        "fw_version": "3.0.0"
+        "uid": "0102030405060708090A0B0C",
+        "reset_cause": "power_on",
+        "debug_build": false,
+        "fault": null
       },
-      "bytes": "81 01 38 03 00 03 00 00 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 00 00 00 00 00 00 00 00 00 33 2e 30 2e 30"
+      "capabilities": 7133
     },
     {
       "name": "info_with_a_fault",
-      "kind": "info",
+      "bytes": "81 01 38 03 00 03 00 00 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 02 05 00 00 00 2c 1a 00 00 33 2e 30 2e 30",
       "seq": 1,
-      "info": {
+      "message": {
+        "kind": "info",
         "protocol": [
           3,
           0
         ],
-        "fw_major": 3,
-        "fw_minor": 0,
-        "fw_patch": 0,
+        "firmware": [
+          3,
+          0,
+          0
+        ],
+        "firmware_version": "3.0.0",
         "board_revision": 4,
-        "uid": "0102030405060708090a0b0c",
-        "capabilities": 7133,
-        "reset_cause": 1,
-        "flags": 2,
-        "fault_mcause": 5,
-        "fault_mepc": 6700,
-        "fw_version": "3.0.0"
+        "uid": "0102030405060708090A0B0C",
+        "reset_cause": "power_on",
+        "debug_build": false,
+        "fault": {
+          "mcause": 5,
+          "mepc": 6700
+        }
       },
-      "bytes": "81 01 38 03 00 03 00 00 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 02 05 00 00 00 2c 1a 00 00 33 2e 30 2e 30"
+      "capabilities": 7133
     },
     {
       "name": "info_of_a_version_2_lamp",
-      "kind": "info",
+      "bytes": "81 01 38 02 01 02 02 01 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 00 00 00 00 00 00 00 00 00 32 2e 32 2e 31",
       "seq": 1,
-      "info": {
+      "message": {
+        "kind": "info",
         "protocol": [
           2,
           1
         ],
-        "fw_major": 2,
-        "fw_minor": 2,
-        "fw_patch": 1,
+        "firmware": [
+          2,
+          2,
+          1
+        ],
+        "firmware_version": "2.2.1",
         "board_revision": 4,
-        "uid": "0102030405060708090a0b0c",
-        "capabilities": 7133,
-        "reset_cause": 1,
-        "flags": 0,
-        "fault_mcause": 0,
-        "fault_mepc": 0,
-        "fw_version": "2.2.1"
+        "uid": "0102030405060708090A0B0C",
+        "reset_cause": "power_on",
+        "debug_build": false,
+        "fault": null
       },
-      "bytes": "81 01 38 02 01 02 02 01 04 01 02 03 04 05 06 07 08 09 0a 0b 0c dd 1b 00 00 01 00 00 00 00 00 00 00 00 00 32 2e 32 2e 31",
+      "capabilities": 7133,
       "canonical": false
     },
     {
       "name": "telemetry",
-      "kind": "telemetry",
+      "bytes": "83 00 20 40 e2 01 00 d3 07 c6 07 d0 07 fb ff 01 30 89 00 00 8d 02 00 00 20 1c 00 00 76 02 7d 00 01 2c 03",
       "seq": 0,
-      "telemetry": {
+      "message": {
+        "kind": "telemetry",
         "uptime_ms": 123456,
         "touch_raw": 2003,
         "touch_value": 1990,
         "touch_baseline": 2000,
         "touch_delta_permille": -5,
-        "touch_state": 1,
+        "touch_state": "idle",
         "lux_centi": 35120,
         "als_raw": 653,
         "duty": [
@@ -616,23 +615,20 @@
         ],
         "led_current_ma_x10": 630,
         "cap_ma": 125,
-        "link": 1,
+        "link": "configured",
         "level_permille": 812
-      },
-      "bytes": "83 00 20 40 e2 01 00 d3 07 c6 07 d0 07 fb ff 01 30 89 00 00 8d 02 00 00 20 1c 00 00 76 02 7d 00 01 2c 03"
+      }
     },
     {
       "name": "diagnostics",
-      "kind": "diagnostics",
+      "bytes": "84 15 25 80 ee 36 00 03 00 01 00 01 00 05 00 00 00 2c 1a 00 00 00 28 00 20 38 01 02 00 01 00 00 00 04 00 02 00 ec 03 1e",
       "seq": 21,
-      "diagnostics": {
+      "message": {
+        "kind": "diagnostics",
         "uptime_ms": 3600000,
         "boots": 3,
         "watchdog_resets": 1,
         "faults": 1,
-        "fault_mcause": 5,
-        "fault_mepc": 6700,
-        "fault_mtval": 536881152,
         "stack_free_min": 312,
         "i2c_errors": 2,
         "light_sensor_probes": 1,
@@ -640,23 +636,26 @@
         "touch_recalibrations": 4,
         "usb_suspends": 2,
         "auto_bias": -20,
-        "flags": 3,
-        "touch_sensitivity": 30
-      },
-      "bytes": "84 15 25 80 ee 36 00 03 00 01 00 01 00 05 00 00 00 2c 1a 00 00 00 28 00 20 38 01 02 00 01 00 00 00 04 00 02 00 ec 03 1e"
+        "touch_sensitivity": 30,
+        "last_fault": {
+          "mcause": 5,
+          "mepc": 6700,
+          "mtval": 536881152
+        },
+        "light_sensor_present": true,
+        "crystal_running": true
+      }
     },
     {
       "name": "diagnostics_with_a_less_sensitive_touch",
-      "kind": "diagnostics",
+      "bytes": "84 15 25 80 ee 36 00 03 00 01 00 01 00 05 00 00 00 2c 1a 00 00 00 28 00 20 38 01 02 00 01 00 00 00 04 00 02 00 00 03 d8",
       "seq": 21,
-      "diagnostics": {
+      "message": {
+        "kind": "diagnostics",
         "uptime_ms": 3600000,
         "boots": 3,
         "watchdog_resets": 1,
         "faults": 1,
-        "fault_mcause": 5,
-        "fault_mepc": 6700,
-        "fault_mtval": 536881152,
         "stack_free_min": 312,
         "i2c_errors": 2,
         "light_sensor_probes": 1,
@@ -664,104 +663,110 @@
         "touch_recalibrations": 4,
         "usb_suspends": 2,
         "auto_bias": 0,
-        "flags": 3,
-        "touch_sensitivity": -40
-      },
-      "bytes": "84 15 25 80 ee 36 00 03 00 01 00 01 00 05 00 00 00 2c 1a 00 00 00 28 00 20 38 01 02 00 01 00 00 00 04 00 02 00 00 03 d8"
+        "touch_sensitivity": -40,
+        "last_fault": {
+          "mcause": 5,
+          "mepc": 6700,
+          "mtval": 536881152
+        },
+        "light_sensor_present": true,
+        "crystal_running": true
+      }
     },
     {
       "name": "self_test_result",
-      "kind": "self_test_result",
+      "bytes": "85 16 09 0f 30 89 00 00 3c 0a 34 00",
       "seq": 22,
-      "self_test_result": {
-        "flags": 15,
+      "message": {
+        "kind": "self_test_result",
+        "light_sensor_ok": true,
+        "touch_idle_ok": true,
+        "touch_pressed": true,
+        "completed": true,
         "lux_centi": 35120,
         "touch_baseline": 2620,
         "touch_peak_permille": 52
-      },
-      "bytes": "85 16 09 0f 30 89 00 00 3c 0a 34 00"
+      }
     },
     {
       "name": "color",
-      "kind": "color",
+      "bytes": "86 1f 05 09 00 40 b8 1e",
       "seq": 31,
-      "color": {
+      "message": {
+        "kind": "color",
         "slot": 9,
-        "xy": [
-          16384,
-          7864
-        ]
-      },
-      "bytes": "86 1f 05 09 00 40 b8 1e"
+        "xy": {
+          "x": 16384,
+          "y": 7864
+        }
+      }
     },
     {
       "name": "color_of_an_empty_slot",
-      "kind": "color",
+      "bytes": "86 1f 05 0c 00 00 00 00",
       "seq": 31,
-      "color": {
+      "message": {
+        "kind": "color",
         "slot": 12,
-        "xy": [
-          0,
-          0
-        ]
-      },
-      "bytes": "86 1f 05 0c 00 00 00 00"
+        "xy": {
+          "x": 0,
+          "y": 0
+        }
+      }
     },
     {
       "name": "gamut",
-      "kind": "gamut",
+      "bytes": "8a 23 0c 72 b0 7b 4f 14 26 3c b4 6f 26 2b 08",
       "seq": 35,
-      "gamut": {
-        "red": [
-          45170,
-          20347
-        ],
-        "green": [
-          9748,
-          46140
-        ],
-        "blue": [
-          9839,
-          2091
-        ]
-      },
-      "bytes": "8a 23 0c 72 b0 7b 4f 14 26 3c b4 6f 26 2b 08"
+      "message": {
+        "kind": "gamut",
+        "red": {
+          "x": 45170,
+          "y": 20347
+        },
+        "green": {
+          "x": 9748,
+          "y": 46140
+        },
+        "blue": {
+          "x": 9839,
+          "y": 2091
+        }
+      }
     },
     {
       "name": "touch_cycle_default",
-      "kind": "touch_cycle",
+      "bytes": "87 28 0a 03 00 01 02 00 00 00 00 00 00",
       "seq": 40,
-      "touch_cycle": {
-        "count": 3,
+      "message": {
+        "kind": "touch_cycle",
         "slots": [
           0,
           1,
           2
         ]
-      },
-      "bytes": "87 28 0a 03 00 01 02 00 00 00 00 00 00"
+      }
     },
     {
       "name": "touch_cycle_with_a_custom_color",
-      "kind": "touch_cycle",
+      "bytes": "87 28 0a 04 00 01 02 09 00 00 00 00 00",
       "seq": 40,
-      "touch_cycle": {
-        "count": 4,
+      "message": {
+        "kind": "touch_cycle",
         "slots": [
           0,
           1,
           2,
           9
         ]
-      },
-      "bytes": "87 28 0a 04 00 01 02 09 00 00 00 00 00"
+      }
     },
     {
       "name": "touch_cycle_of_nine_colors",
-      "kind": "touch_cycle",
+      "bytes": "87 28 0a 09 04 00 05 01 06 02 07 03 08",
       "seq": 40,
-      "touch_cycle": {
-        "count": 9,
+      "message": {
+        "kind": "touch_cycle",
         "slots": [
           4,
           0,
@@ -773,148 +778,154 @@
           3,
           8
         ]
-      },
-      "bytes": "87 28 0a 09 04 00 05 01 06 02 07 03 08"
+      }
     },
     {
       "name": "alert_done_completed",
-      "kind": "alert_done",
+      "bytes": "88 29 01 00",
       "seq": 41,
-      "reason": 0,
-      "bytes": "88 29 01 00"
+      "message": {
+        "kind": "alert_done",
+        "reason": "completed"
+      }
     },
     {
       "name": "alert_done_lamp_off",
-      "kind": "alert_done",
+      "bytes": "88 29 01 01",
       "seq": 41,
-      "reason": 1,
-      "bytes": "88 29 01 01"
+      "message": {
+        "kind": "alert_done",
+        "reason": "lamp_off"
+      }
     },
     {
       "name": "touch",
-      "kind": "touch",
+      "bytes": "89 00 01 00",
       "seq": 0,
-      "press": 0,
-      "bytes": "89 00 01 00"
+      "message": {
+        "kind": "touch",
+        "press": "short"
+      }
     },
     {
       "name": "touch_with_an_unknown_press",
-      "kind": "touch",
-      "seq": 0,
-      "press": 7,
       "bytes": "89 00 01 07",
-      "canonical": false,
-      "decode_error": "bad_value"
+      "decode_error": "bad_value",
+      "canonical": false
     },
     {
       "name": "ack_set_color",
-      "kind": "ack",
+      "bytes": "8e 19 01 0a",
       "seq": 25,
-      "command": 10,
-      "bytes": "8e 19 01 0a"
+      "message": {
+        "kind": "ack",
+        "command": 10
+      }
     },
     {
       "name": "ack_set_touch_sensitivity",
-      "kind": "ack",
+      "bytes": "8e 31 01 10",
       "seq": 49,
-      "command": 16,
-      "bytes": "8e 31 01 10"
+      "message": {
+        "kind": "ack",
+        "command": 16
+      }
     },
     {
       "name": "error_unknown_command",
-      "kind": "error",
+      "bytes": "8f 18 02 7f 01",
       "seq": 24,
-      "command": 127,
-      "error": 1,
-      "bytes": "8f 18 02 7f 01"
+      "message": {
+        "kind": "error",
+        "command": 127,
+        "error": "unknown_command"
+      }
     },
     {
       "name": "error_alert_during_self_test",
-      "kind": "error",
+      "bytes": "8f 29 02 0e 04",
       "seq": 41,
-      "command": 14,
-      "error": 4,
-      "bytes": "8f 29 02 0e 04"
+      "message": {
+        "kind": "error",
+        "command": 14,
+        "error": "busy"
+      }
     },
     {
       "name": "error_alert_with_the_lamp_off",
-      "kind": "error",
+      "bytes": "8f 29 02 0e 05",
       "seq": 41,
-      "command": 14,
-      "error": 5,
-      "bytes": "8f 29 02 0e 05"
+      "message": {
+        "kind": "error",
+        "command": 14,
+        "error": "lamp_off"
+      }
     },
     {
       "name": "error_set_touch_sensitivity_out_of_range",
-      "kind": "error",
+      "bytes": "8f 34 02 10 03",
       "seq": 52,
-      "command": 16,
-      "error": 3,
-      "bytes": "8f 34 02 10 03"
+      "message": {
+        "kind": "error",
+        "command": 16,
+        "error": "bad_value"
+      }
     },
     {
       "name": "state_with_a_longer_body",
-      "kind": "state",
+      "bytes": "82 00 0f 34 12 01 01 00 32 1e 01 01 00 c1 93 60 64 ab",
       "seq": 0,
-      "state": {
+      "message": {
+        "kind": "state",
         "state_seq": 4660,
         "on": true,
         "color": 1,
-        "brightness_mode": 0,
+        "brightness_mode": "auto",
         "manual_level": 50,
-        "applied_percent": 30,
-        "link": 1,
-        "source": 1,
-        "touch_mode": 0,
-        "xy": [
-          37825,
-          25696
-        ]
+        "applied_level": 30,
+        "link": "configured",
+        "source": "touch",
+        "touch_mode": "normal",
+        "xy": {
+          "x": 37825,
+          "y": 25696
+        }
       },
-      "bytes": "82 00 0f 34 12 01 01 00 32 1e 01 01 00 c1 93 60 64 ab",
       "canonical": false
     },
     {
       "name": "info_of_a_version_1_lamp",
-      "kind": "info",
+      "bytes": "81 01 38 01 01 00 01 02 04 01 02 03 04 05 06 07 08 09 0a 0b 0c 03 00 00 00 01 03 05 00 00 00 2c 1a 00 00 30 2e 31 2e 32 2d 33 2d 67 61 62 63 64 65 66 30 00 00 00 00 00 00 00 00",
       "seq": 1,
-      "info": {
+      "message": {
+        "kind": "info",
         "protocol": [
           1,
           1
         ],
-        "fw_major": 0,
-        "fw_minor": 1,
-        "fw_patch": 2,
+        "firmware": [
+          0,
+          1,
+          2
+        ],
+        "firmware_version": "0.1.2-3-gabcdef0",
         "board_revision": 4,
-        "uid": "0102030405060708090a0b0c",
-        "capabilities": 3,
-        "reset_cause": 1,
-        "flags": 3,
-        "fault_mcause": 5,
-        "fault_mepc": 6700,
-        "fw_version": "0.1.2-3-gabcdef0"
+        "uid": "0102030405060708090A0B0C",
+        "reset_cause": "power_on",
+        "debug_build": true,
+        "fault": {
+          "mcause": 5,
+          "mepc": 6700
+        }
       },
-      "bytes": "81 01 38 01 01 00 01 02 04 01 02 03 04 05 06 07 08 09 0a 0b 0c 03 00 00 00 01 03 05 00 00 00 2c 1a 00 00 30 2e 31 2e 32 2d 33 2d 67 61 62 63 64 65 66 30 00 00 00 00 00 00 00 00",
+      "capabilities": 3,
       "canonical": false
     },
     {
       "name": "state_of_a_version_1_lamp",
-      "kind": "state",
-      "seq": 0,
-      "state": {
-        "state_seq": 4660,
-        "on": true,
-        "color": 1,
-        "brightness_mode": 0,
-        "manual_level": 50,
-        "applied_percent": 30,
-        "link": 1,
-        "source": 1
-      },
       "bytes": "82 00 09 34 12 01 01 00 32 1e 01 01",
-      "canonical": false,
-      "decode_error": "body_too_short"
+      "decode_error": "body_too_short",
+      "canonical": false
     }
   ]
 }
