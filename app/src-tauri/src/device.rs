@@ -551,6 +551,14 @@ mod tests {
                 Command::GetState.report(3).to_vec()
             ]
         );
+        // Each reply tells whether the app sent its command by itself.
+        for (seq, own) in [(2, true), (3, false), (0, false)] {
+            bench.say("error_unknown_command", seq);
+            let Event::Message { automatic, .. } = bench.event() else {
+                panic!("no reply");
+            };
+            assert_eq!(automatic, own, "{seq}");
+        }
     }
 
     #[test]
@@ -597,5 +605,39 @@ mod tests {
         bench.written.try_iter().for_each(drop);
         thread::sleep(3 * PACE);
         assert_eq!(bench.written.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn an_unplugged_lamp_is_looked_for_again() {
+        let (_handle, worker) = new();
+        let (gets, written) = mpsc::channel();
+        let (tells, events) = mpsc::channel();
+        // The first lamp leaves at once, the second one stays.
+        let (_says, said) = mpsc::channel();
+        let mut lamps = [mpsc::channel().1, said]
+            .map(|said| FakePort {
+                written: gets.clone(),
+                said,
+            })
+            .into_iter();
+        thread::spawn(move || {
+            worker.run(
+                || {
+                    let lamp = lamps.next().ok_or(Presence::NotFound)?;
+                    Ok((Connection::without(Presence::Connected), lamp))
+                },
+                |event| {
+                    let _ = tells.send(event);
+                },
+            );
+        });
+        for presence in [Presence::Connected, Presence::NotFound, Presence::Connected] {
+            let told = events.recv_timeout(PATIENCE).expect("an event");
+            assert_eq!(told, Event::Connection(Connection::without(presence)));
+        }
+        for _ in 0..2 {
+            let asked = written.recv_timeout(PATIENCE).expect("a command");
+            assert_eq!(asked, Command::GetInfo.report(1));
+        }
     }
 }
