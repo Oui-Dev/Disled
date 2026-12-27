@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.3](https://github.com/Oui-Dev/Disled/compare/fw-v3.1.2...fw-v3.1.3) (2026-12-27)
+
+
+### 🩹 Fixes
+
+* **firmware:** an alert and a self-test end when their host leaves ([a152cdd](https://github.com/Oui-Dev/Disled/commit/a152cddd1fac3ec97c8e2b1dd04be3c235070677))
+* **firmware:** run at the usual clock when the crystal is dead ([6b48985](https://github.com/Oui-Dev/Disled/commit/6b48985d0ca6430da7f12a292d1040037e5d3e91))
+* **firmware:** show the whole help of the debug console, and watch after 25 days ([65f13d5](https://github.com/Oui-Dev/Disled/commit/65f13d5c49430146733dc1df221f2e1ab56a0662))
+
+
+### 💅 Refactors
+
+* **firmware:** a simpler path from the color and the room light to the LED ([2b3b44d](https://github.com/Oui-Dev/Disled/commit/2b3b44dd351e7bd38ae6d80ead44b2dc85f09273))
+* **firmware:** check a value once, where it enters, and the constants in the tests ([f63812c](https://github.com/Oui-Dev/Disled/commit/f63812c9fa0725a1a2c0dad286dbd0e157ef6ec0))
+* **firmware:** one loop without scheduler, touch gate or log, and the auto-off warns by an alert ([c9e8b27](https://github.com/Oui-Dev/Disled/commit/c9e8b2773bd49afec4d509f55404f143c9cc973c))
+* **protocol:** describe each report once, as a packed struct checked by the shared vectors ([7124203](https://github.com/Oui-Dev/Disled/commit/71242032b5b8cb7c3efd3606b8baf0a959d04974))
+
 ## [3.1.2](https://github.com/Oui-Dev/Disled/compare/fw-v3.1.1...fw-v3.1.2) (2026-12-24)
 
 
