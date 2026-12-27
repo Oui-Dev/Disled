@@ -42,14 +42,13 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # By hand, or when the app releases alone: the firmware it needs may
-      # still be a draft.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'workflow_dispatch' || (steps.release.outputs['app--tag_name'] && !steps.release.outputs['firmware--tag_name'])
         with:
           persist-credentials: false
 
-      # A dry run takes both versions, a real one only the drafts.
+      # By hand, or when the app releases alone: the firmware it needs may
+      # still be a draft. A dry run takes both versions, a real one only the
+      # drafts.
       - id: current
         if: github.event_name == 'workflow_dispatch' || (steps.release.outputs['app--tag_name'] && !steps.release.outputs['firmware--tag_name'])
         env:
