@@ -643,7 +643,7 @@
     },
     "import": {
       "title": "Importer ces couleurs ?",
-      "replaces": "Elles remplacent vos noms, vos couleurs et l’ordre du toucher court.",
+      "replaces": "Elles remplacent vos noms, vos couleurs et l’ordre du toucher court. Les appels et les plugins qui utilisaient une de vos couleurs reprennent leur couleur d’origine.",
       "action": "Importer"
     }
   }
