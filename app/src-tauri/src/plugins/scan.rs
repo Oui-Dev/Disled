@@ -51,6 +51,12 @@ impl Cache {
             .insert(path.to_owned(), (metadata.len(), modified, digest.clone()));
         Ok(digest)
     }
+
+    /// Forgets a folder whose files were replaced: the new ones may have the
+    /// size and the date of the former ones.
+    pub fn forget(&mut self, folder: &Path) {
+        self.files.retain(|path, _| !path.starts_with(folder));
+    }
 }
 
 /// The files of a folder, by their path inside it with `/`.
@@ -197,12 +203,15 @@ pub(super) mod tests {
         "run": { "default": ["demo"] }
     }"#;
 
-    /// Writes a file, and its folders.
+    /// Writes a file, and its folders. Every file has the same date, as two
+    /// that are written within one tick of the clock.
     pub(in crate::plugins) fn write(path: &Path, text: &str) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("folder");
         }
-        fs::write(path, text).expect("write");
+        let mut file = File::create(path).expect("file");
+        file.write_all(text.as_bytes()).expect("write");
+        file.set_modified(SystemTime::UNIX_EPOCH).expect("date");
     }
 
     #[test]
