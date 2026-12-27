@@ -251,10 +251,10 @@ the settings, the colors and the touch cycle again
 after a self-test, when the lamp refused a change meanwhile. The tests run
 the worker on a port of their own, in place of the lamp.
 
-An app update restarts the app, so the backend refuses one while a lamp is
-being flashed, and a flash while an app update is being installed. Likewise,
-Quit opens the page Maintenance while a lamp is being flashed, instead of
-ending the app (`windows::quit`).
+An app update restarts the app, so the backend refuses one while a lamp
+update runs, and a lamp update while an app update is being installed.
+Likewise, Quit opens the page Maintenance while a lamp is being flashed,
+instead of ending the app (`windows::quit`).
 
 ### Events
 

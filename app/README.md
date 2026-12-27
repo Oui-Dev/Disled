@@ -94,8 +94,9 @@ that Vite writes to `node_modules/.nuxt-ui`, so build once in a new clone.
 Only the lamp and its measurements have a color: the controls are ink on
 white, or white on ink in dark mode. In the measurements, a figure and its
 curves share one. Red, amber and green serve errors, warnings and "all is
-well", always with words, and two things more: the badges of the firmware
-list, and the buttons to press on the drawing of the board.
+well", always with words. Red also marks what deletes and a recording under
+way. Two things more have a color: the badges of the firmware list, and the
+buttons to press on the drawing of the board.
 
 `src/assets/css/main.css` brings Tailwind, Nuxt UI and the tokens that
 differ from its own, such as the primary color, black or white. The look of
