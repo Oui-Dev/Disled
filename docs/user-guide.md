@@ -220,7 +220,8 @@ the calls, and the color a plugin suggests for its states.
 - **Receive.** Paste the code you received into the field. A code that the
   app cannot read gives "Cannot read this code." Otherwise **Import these
   colors?** shows what it holds. **Import** replaces your names, your
-  colors and the order of the short touch.
+  colors and the order of the short touch. The calls and the plugins that
+  used one of your colors go back to their default.
 
 ## Touch
 
@@ -486,7 +487,9 @@ with:
 - The log of the app, `Disled.log`, in its
   [log folder](plugins/programs.md#log). It says when the app started, found
   or lost the lamp and updated, and what failed. It holds no secret, but an
-  error can name a folder of your computer.
+  error can name a folder of your computer. With **Calls** on, it also says
+  when each call began and, on macOS, in which app: delete these lines if you
+  prefer to keep them to yourself.
 - For a touch or light problem, a recording: on the page **Maintenance**, open
   **Live measurements**, **Record**, reproduce the problem, **Stop**, then
   **Export as CSV** and attach the file.
