@@ -176,28 +176,29 @@ impl Settings {
         Ok(settings)
     }
 
-    pub fn commands_since(&self, before: &Self) -> Vec<Command> {
-        let mut commands = Vec::new();
-        if (self.brightness_mode, self.manual_level)
-            != (before.brightness_mode, before.manual_level)
-        {
-            commands.push(Command::SetState(SetState {
+    /// What the lamp takes of the settings.
+    pub fn commands(&self) -> [Command; 3] {
+        [
+            Command::SetState(SetState {
                 brightness_mode: Some(self.brightness_mode),
                 manual_level: Some(self.manual_level),
                 ..SetState::default()
-            }));
-        }
-        if self.auto_bias != before.auto_bias {
-            commands.push(Command::SetAutoBias {
+            }),
+            Command::SetAutoBias {
                 bias: self.auto_bias,
-            });
-        }
-        if self.touch_sensitivity != before.touch_sensitivity {
-            commands.push(Command::SetTouchSensitivity {
+            },
+            Command::SetTouchSensitivity {
                 percent: self.touch_sensitivity,
-            });
-        }
-        commands
+            },
+        ]
+    }
+
+    pub fn commands_since(&self, before: &Self) -> Vec<Command> {
+        let pairs = self.commands().into_iter().zip(before.commands());
+        pairs
+            .filter(|(now, was)| now != was)
+            .map(|(now, _)| now)
+            .collect()
     }
 
     /// Brings the call color back to its default when the palette does not
@@ -422,5 +423,41 @@ mod tests {
         let colors =
             json!({ "custom": [{ "slot": 6, "name": "Focus", "xy": { "x": 12452, "y": 11796 } }] });
         assert_eq!(read_all(&file, &colors).0.calls.color, 6);
+    }
+
+    #[test]
+    fn a_changed_lamp_setting_sends_its_command_alone() {
+        let before = Settings::default();
+        let level = SetState {
+            brightness_mode: Some(before.brightness_mode),
+            manual_level: Some(30),
+            ..SetState::default()
+        };
+        for (after, command) in [
+            (
+                Settings {
+                    manual_level: 30,
+                    ..before
+                },
+                Command::SetState(level),
+            ),
+            (
+                Settings {
+                    auto_bias: -20,
+                    ..before
+                },
+                Command::SetAutoBias { bias: -20 },
+            ),
+            (
+                Settings {
+                    touch_sensitivity: 15,
+                    ..before
+                },
+                Command::SetTouchSensitivity { percent: 15 },
+            ),
+        ] {
+            assert_eq!(after.commands_since(&before), [command]);
+            assert_eq!(after.commands_since(&after), []);
+        }
     }
 }

@@ -22,8 +22,8 @@ const paused = computed(() => control.status.mode !== null);
 const color = computed(() => colors.color(settings.settings.calls.color));
 
 const on = computed({
-  get: () => control.status.calls.available && settings.settings.calls.mic,
-  set: (mic) => void settings.update({ calls: { ...settings.settings.calls, mic } }),
+  get: () => control.callsOn,
+  set: (mic) => void control.setCalls({ mic }),
 });
 const text = computed(() => {
   const { available, in_call, imposed } = control.status.calls;

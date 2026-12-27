@@ -67,10 +67,7 @@ const modes = computed(() => [
   },
 ]);
 
-const pausedCalls = computed(() => {
-  const { mode: followed, calls } = control.status;
-  return followed !== null && calls.available && settings.settings.calls.mic;
-});
+const pausedCalls = computed(() => control.status.mode !== null && control.callsOn);
 
 const absence = computed(() => {
   const { presence } = lamp.connection;
