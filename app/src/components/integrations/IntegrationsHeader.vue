@@ -27,7 +27,11 @@ const { t } = useI18n();
     <div class="min-w-0 flex-1">
       <h2 class="text-highlighted text-base font-semibold wrap-anywhere">{{ plugin.name }}</h2>
       <p v-if="plugin.version" class="text-muted text-xs">
-        {{ t(reviewed ? 'integrations.metaReviewed' : 'integrations.meta', { ...plugin }) }}
+        {{ t('integrations.meta', { ...plugin }) }}
+      </p>
+      <p v-if="reviewed" class="text-success flex items-center gap-1 text-xs">
+        <UIcon name="i-lucide-shield-check" class="size-3.5 shrink-0" />
+        {{ t('integrations.reviewed') }}
       </p>
     </div>
     <slot />

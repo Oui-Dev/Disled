@@ -121,7 +121,7 @@
     },
     "calls": {
       "label": "Changer de couleur pendant un appel",
-      "hint": "Quand une app utilise le micro. Disled n’écoute rien.",
+      "hint": "En mode Manuel, quand une app utilise le micro. Disled n’écoute rien.",
       "unavailable": "Demande macOS 14.2 ou une version plus récente.",
       "color": "Couleur pendant un appel"
     },
@@ -450,7 +450,7 @@
       "off": "Désactivé"
     },
     "meta": "Version {version} · par {author}",
-    "metaReviewed": "Version {version} · par {author} · relue par le projet Disled",
+    "reviewed": "Version relue par le projet Disled",
     "enable": "Activer {name}",
     "state": {
       "follows": "La lampe le suit.",
@@ -510,7 +510,7 @@
       },
       "not_found": {
         "title": "{program} est introuvable",
-        "text": "Ce plugin en a besoin. Installez-le, puis cherchez à nouveau.",
+        "text": "Ce plugin en a besoin. Installez-le, puis cherchez à nouveau. S’il manque toujours, quittez Disled et rouvrez-le.",
         "action": "Chercher à nouveau"
       },
       "stopped": "Son programme s’est arrêté, il va redémarrer tout seul",
@@ -533,7 +533,7 @@
     "offer": {
       "install": "Installer",
       "source": "Voir ses fichiers",
-      "sourceLabel": "Fichiers de {name}, sur GitHub"
+      "sourceLabel": "Voir ses fichiers : {name}, sur GitHub"
     },
     "remove": "Retirer",
     "removeConfirm": {

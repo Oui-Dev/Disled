@@ -3,6 +3,7 @@
   SPDX-FileCopyrightText: 2026 The Disled contributors
 -->
 <script setup lang="ts">
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { whenever } from '@vueuse/core';
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -54,8 +55,13 @@ whenever(
     input.select();
   },
 );
-// The popup may ask for another page: the field is left first, which saves the name.
-onBeforeUnmount(() => field.value?.inputRef?.blur());
+// Another page or a closing window: the field is left first, which saves the name.
+const leave = () => field.value?.inputRef?.blur();
+const closing = getCurrentWebviewWindow().onCloseRequested(leave);
+onBeforeUnmount(async () => {
+  leave();
+  (await closing)();
+});
 
 defineExpose({ focus, name });
 </script>
