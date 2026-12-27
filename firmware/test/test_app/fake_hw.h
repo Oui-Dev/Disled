@@ -16,6 +16,7 @@
 #include "protocol.h"
 
 #define FAKE_SENT_MAX 64u
+#define FAKE_UID      0xA5u /* every byte */
 
 typedef struct {
     uint32_t now_ms;

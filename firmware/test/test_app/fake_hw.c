@@ -55,7 +55,7 @@ fault_stats_t bsp_fault_stats(void)
 
 void bsp_uid_read(uint8_t uid[BSP_UID_BYTES])
 {
-    memset(uid, 0, BSP_UID_BYTES);
+    memset(uid, FAKE_UID, BSP_UID_BYTES);
 }
 
 void bsp_watchdog_start(uint16_t timeout_ms)

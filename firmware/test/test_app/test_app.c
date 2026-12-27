@@ -177,6 +177,57 @@ static void test_a_refused_command_changes_nothing(void)
     expect_lamp(false, LAMP_COLOR_ORANGE);
 }
 
+static const proto_body_t *answered(uint8_t type, size_t length, const proto_report_t *answer)
+{
+    TEST_ASSERT_EQUAL_HEX8(type, answer->type);
+    TEST_ASSERT_EQUAL_UINT8(length, answer->length);
+    return &answer->body;
+}
+
+static void test_the_host_reads_the_lamp_and_what_it_set(void)
+{
+    const proto_info_t info =
+        answered(PROTO_MSG_INFO, sizeof info, COMMAND(PROTO_CMD_GET_INFO))->info;
+    TEST_ASSERT_EQUAL_UINT8(PROTO_VERSION_MAJOR, info.protocol[0]);
+    TEST_ASSERT_EACH_EQUAL_HEX8(FAKE_UID, info.uid, sizeof info.uid);
+
+    const proto_gamut_t gamut =
+        answered(PROTO_MSG_GAMUT, sizeof gamut, COMMAND(PROTO_CMD_GET_GAMUT))->gamut;
+    TEST_ASSERT_EQUAL_MEMORY(&app_led_gamut[LED_CHANNEL_RED], &gamut.red, sizeof gamut.red);
+    TEST_ASSERT_EQUAL_MEMORY(&app_led_gamut[LED_CHANNEL_GREEN], &gamut.green, sizeof gamut.green);
+    TEST_ASSERT_EQUAL_MEMORY(&app_led_gamut[LED_CHANNEL_BLUE], &gamut.blue, sizeof gamut.blue);
+
+    expect_ack(COMMAND(PROTO_CMD_SET_COLOR, SLOT, BLUE_XY));
+    const uint8_t blue[] = { SLOT, BLUE_XY };
+    TEST_ASSERT_EQUAL_MEMORY(
+        blue, answered(PROTO_MSG_COLOR, sizeof blue, COMMAND(PROTO_CMD_GET_COLOR, SLOT)),
+        sizeof blue);
+
+    expect_ack(COMMAND(PROTO_CMD_SET_TOUCH_CYCLE, 2, LAMP_COLOR_RED, SLOT));
+    const uint8_t cycle[sizeof(touch_cycle_t)] = { 2, LAMP_COLOR_RED, SLOT };
+    TEST_ASSERT_EQUAL_MEMORY(
+        cycle, answered(PROTO_MSG_TOUCH_CYCLE, sizeof cycle, COMMAND(PROTO_CMD_GET_TOUCH_CYCLE)),
+        sizeof cycle);
+
+    expect_ack(COMMAND(PROTO_CMD_SET_AUTO_BIAS, 10));
+    expect_ack(COMMAND(PROTO_CMD_SET_TOUCH_SENSITIVITY, 20));
+    const proto_diagnostics_t diagnostics =
+        answered(PROTO_MSG_DIAGNOSTICS, sizeof diagnostics, COMMAND(PROTO_CMD_GET_DIAGNOSTICS))
+            ->diagnostics;
+    TEST_ASSERT_EQUAL_INT8(10, diagnostics.auto_bias);
+    TEST_ASSERT_EQUAL_INT8(20, diagnostics.touch_sensitivity);
+
+    expect_ack(COMMAND(PROTO_CMD_SET_TELEMETRY, 100, 0));
+    hw.sent_count = 0;
+    run(100);
+    const proto_telemetry_t telemetry =
+        answered(PROTO_MSG_TELEMETRY, sizeof telemetry, the_only(PROTO_MSG_TELEMETRY))->telemetry;
+    TEST_ASSERT_EQUAL_UINT16(LID_FREE, telemetry.touch_raw);
+    expect_ack(COMMAND(PROTO_CMD_SET_TELEMETRY, 0, 0));
+    run(200);
+    TEST_ASSERT_EQUAL_UINT(0, count_of(PROTO_MSG_TELEMETRY));
+}
+
 static void test_the_touch_acts_and_the_host_hears_of_it(void)
 {
     press(200);
@@ -532,6 +583,7 @@ int main(void)
     RUN_TEST(test_the_led_is_dark_at_power_up_then_fades_to_green);
     RUN_TEST(test_the_light_sensor_sets_the_level_and_is_found_again_once_lost);
     RUN_TEST(test_a_refused_command_changes_nothing);
+    RUN_TEST(test_the_host_reads_the_lamp_and_what_it_set);
     RUN_TEST(test_the_touch_acts_and_the_host_hears_of_it);
     RUN_TEST(test_an_emptied_color_leaves_the_cycle_and_the_lamp);
     RUN_TEST(test_power_only_touch_lasts_while_the_host_talks);
