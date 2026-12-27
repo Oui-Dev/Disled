@@ -791,6 +791,10 @@ pub(super) mod tests {
                 assert!(view.reviewed);
                 assert_eq!(outbox.control, [], "the mode stays");
             }
+            // Changed since: not the files that the catalog reviewed.
+            write(&timer.join("index.js"), "changed");
+            host.rescan();
+            assert!(!host.view("timer", &host.plugins["timer"]).reviewed);
         }
     }
 
@@ -918,6 +922,8 @@ pub(super) mod tests {
             alert: false,
         };
         host.on_event("timer", work, &mut Outbox::default());
+        // The windows read the folder again each time they take the focus.
+        host.rescan();
         assert!(host.plugins["timer"].shown.is_some());
         let end = host.next_expiry().expect("the end of the state");
         host.expire(end);
