@@ -27,7 +27,8 @@ argument is the program:
 The manifest names no `.bat` nor `.cmd` file. A program that cannot be found leaves
 the plugin with "not found" on the **Plugins** page; Disled looks for it
 again when the folder is read again, and asks the login shell for its `PATH`
-again on macOS and Linux.
+again on macOS and Linux. On Windows, a folder that an installer adds to the
+`PATH` counts once Disled starts again.
 
 The program runs in the plugin folder, without a window, with these
 variables:

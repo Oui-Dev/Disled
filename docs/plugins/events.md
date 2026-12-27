@@ -47,7 +47,8 @@ ends `a1/7`, and the end of `a1/7` leaves `a1`.
 
 Disled reads only these values, then drops the event: nothing of it is kept
 or written to a log. Send only what the key needs all the same: while Disled
-is closed, another program of the computer may hold the port.
+is closed, another program of the computer may hold the port. Drop its
+answer too, as with `>/dev/null` after `curl`.
 
 ## The answers
 

@@ -22,10 +22,8 @@ An install:
 3. puts it in the plugins folder, in place of the plugin of the same id,
    whose colors stay;
 4. asks for the approval, as for any plugin: the plugin stays off until the
-   user accepts what it will be able to do. An update of a plugin that is on
-   keeps its approval when it asks for nothing more: no new
-   [capability](manifest.md#capabilities), and the same command. The update of
-   one made for an earlier version of the API always asks.
+   user accepts what it will be able to do. Some updates keep the approval
+   ([approval](README.md#approval)).
 
 Disled then says of the plugin that the catalog reviewed it, for as long as
 its files stay those of the zip.
