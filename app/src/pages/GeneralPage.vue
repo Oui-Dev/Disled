@@ -6,7 +6,6 @@
 import { useNow } from '@vueuse/core';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { CallSettings } from '@/bindings/CallSettings';
 import type { ColorMode } from '@/bindings/ColorMode';
 import type { Language } from '@/bindings/Language';
 import { useCopy } from '@/composables/useCopy';
@@ -68,11 +67,8 @@ const checked = computed(() => {
 
 const callColor = computed({
   get: () => settings.value.calls.color,
-  set: (color) => updateCalls({ color }),
+  set: (color) => void control.setCalls({ color }),
 });
-function updateCalls(patch: Partial<CallSettings>): Promise<void> {
-  return store.update({ calls: { ...settings.value.calls, ...patch } });
-}
 
 const colorMode = computed({
   get: () => settings.value.color_mode,
@@ -194,10 +190,10 @@ async function reportProblem(): Promise<void> {
         />
         <USwitch
           id="calls"
-          :model-value="control.status.calls.available && settings.calls.mic"
+          :model-value="control.callsOn"
           :disabled="!control.status.calls.available"
           :aria-label="t('general.calls.label')"
-          @update:model-value="updateCalls({ mic: $event })"
+          @update:model-value="control.setCalls({ mic: $event })"
         />
       </UFormField>
     </UCard>

@@ -24,7 +24,7 @@ const title = computed(() => {
     return t('lamp.update.title.failed');
   }
   const step = view.screen === 'close' ? 'done' : flash.value.step;
-  return step === 'idle' ? '' : t(`lamp.update.title.${step}`);
+  return t(`lamp.update.title.${step}`);
 });
 
 const steps = computed(() => {
@@ -68,11 +68,9 @@ const failure = computed(() => {
       text: t(`lamp.update.failure.${why.kind}Text`),
     };
   }
-  // An update that is done has no failure.
-  const step = view.step === 'close' ? 'install' : view.step;
   return {
-    title: t(`lamp.update.failure.${step}`),
-    text: t(`lamp.update.failure.${step}Text`),
+    title: t(`lamp.update.failure.${view.step}`),
+    text: t(`lamp.update.failure.${view.step}Text`),
     detail: why.detail,
   };
 });

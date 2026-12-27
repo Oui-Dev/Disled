@@ -38,10 +38,9 @@ const platform = import.meta.env.TAURI_ENV_PLATFORM ?? 'windows';
 const withoutDisled =
   platform === 'windows' ? 'common.withoutDisled.windows' : 'common.withoutDisled.other';
 
-const calls = computed(() => settings.settings.calls);
 const callsText = computed(() =>
   control.status.calls.available
-    ? t('popup.welcome.calls', { name: colors.color(calls.value.color)?.name })
+    ? t('popup.welcome.calls', { name: colors.color(settings.settings.calls.color)?.name })
     : t('popup.calls.unavailable'),
 );
 </script>
@@ -78,10 +77,10 @@ const callsText = computed(() =>
     class="border-default min-h-15 gap-3 border-t px-4"
   >
     <USwitch
-      :model-value="control.status.calls.available && calls.mic"
+      :model-value="control.callsOn"
       :disabled="!control.status.calls.available"
       :aria-label="t('popup.calls.change')"
-      @update:model-value="settings.update({ calls: { ...calls, mic: $event } })"
+      @update:model-value="control.setCalls({ mic: $event })"
     />
   </UFormField>
 

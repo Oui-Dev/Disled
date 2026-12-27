@@ -9,7 +9,7 @@
 //! the backend: a window would show their refusal, during a self-test for
 //! instance, as an error of the user.
 
-use disled_protocol::{Command, Diagnostics, Frame, Gamut, Info, Message, SetState, State};
+use disled_protocol::{Command, Diagnostics, Frame, Gamut, Info, Message, State};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
@@ -146,22 +146,10 @@ pub fn send_settings(app: &AppHandle) {
 /// What the lamp forgets at each power cycle, in the order of the protocol. The
 /// control then sends the touch mode and the color.
 fn connection_commands(settings: &Settings, palette: &Palette) -> Vec<Command> {
-    let mut commands = vec![
-        Command::GetGamut,
-        Command::GetState,
-        Command::SetAutoBias {
-            bias: settings.auto_bias,
-        },
-        Command::SetTouchSensitivity {
-            percent: settings.touch_sensitivity,
-        },
-    ];
+    let [brightness, bias, touch] = settings.commands();
+    let mut commands = vec![Command::GetGamut, Command::GetState, bias, touch];
     commands.extend(palette.commands());
-    commands.push(Command::SetState(SetState {
-        brightness_mode: Some(settings.brightness_mode),
-        manual_level: Some(settings.manual_level),
-        ..SetState::default()
-    }));
+    commands.push(brightness);
     commands
 }
 
@@ -202,7 +190,7 @@ pub async fn follow(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use disled_protocol::{BrightnessMode, SLOT_COUNT, Xy};
+    use disled_protocol::{BrightnessMode, ProtocolError, SLOT_COUNT, SetState, Xy};
     use serde_json::json;
 
     use super::*;
@@ -240,5 +228,18 @@ mod tests {
             ..SetState::default()
         }));
         assert_eq!(connection_commands(&settings, &palette), expected);
+    }
+
+    #[test]
+    fn the_replies_to_the_app_stay_out_of_the_windows() {
+        let command = Command::GetState.code();
+        let refused = Message::Error {
+            command,
+            error: ProtocolError::Busy,
+        };
+        for reply in [refused, Message::Ack { command }] {
+            assert!(!shown(&reply, true), "{reply:?}");
+            assert!(shown(&reply, false), "{reply:?}");
+        }
     }
 }
