@@ -311,5 +311,10 @@ mod tests {
                 "lamp.ts lacks {kept}"
             );
         }
+        let colors = tray::BUILT_IN_COLORS.map(|(key, [r, g, b])| {
+            format!("  {{ key: '{key}', swatch: '#{r:02x}{g:02x}{b:02x}' }},\n")
+        });
+        let colors = colors.concat();
+        assert!(lamp.contains(&colors), "lamp.ts lacks {colors}");
     }
 }

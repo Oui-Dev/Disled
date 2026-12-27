@@ -385,7 +385,7 @@ fn main_closed(app: &AppHandle) {
 
 /// The edges of a rectangle as AppKit counts them on macOS: in points, from
 /// the bottom left corner of the main screen, upwards.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy)]
 struct Edges {
     left: f64,
@@ -397,7 +397,7 @@ struct Edges {
 /// A screen on macOS: the part that the menu bar and the Dock leave, and
 /// whether the menu bar keeps its room there. It does not when it hides
 /// itself, as over an app in full screen.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Copy)]
 struct Screen {
     visible: Edges,
@@ -409,7 +409,7 @@ struct Screen {
 /// whatever the frame of the icon says: at launch, the new icon can still
 /// sit a menu bar lower. Where the menu bar hides itself, against the bottom
 /// of the icon, or of the screen when that is lower.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn top_left_under(icon: Edges, screen: Screen, width: f64) -> (f64, f64) {
     let visible = screen.visible;
     let centred = (icon.left + icon.right - width) / 2.0;
@@ -428,7 +428,7 @@ fn top_left_under(icon: Edges, screen: Screen, width: f64) -> (f64, f64) {
 /// Otherwise in the top right corner, where the icons are: at launch, AppKit
 /// has not placed the new icon yet, and its frame would put the popup under
 /// the bottom of the screen.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn panel_top_left(
     icon: Option<(Edges, Option<Screen>)>,
     in_use: Option<Screen>,
@@ -571,6 +571,129 @@ mod panel {
         Screen {
             visible: edges(visible),
             menu_bar_kept: visible.max().y < frame.max().y,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_popup_opens_above_the_tray_icon_within_the_screen() {
+        // A screen of 1920 × 1080 over a taskbar of 40 pixels.
+        let area = PhysicalRect {
+            position: PhysicalPosition::new(0, 0),
+            size: PhysicalSize::new(1920, 1040),
+        };
+        let popup = PhysicalSize::new(360, 500);
+        let icon = |x| {
+            Some(PhysicalRect {
+                position: PhysicalPosition::new(x, 1040),
+                size: PhysicalSize::new(24, 40),
+            })
+        };
+        for (icon, popup, corner) in [
+            (icon(1000), popup, (832, 540)),
+            (icon(1890), popup, (1560, 540)),
+            (None, popup, (1560, 540)),
+            // Taller than the screen, its top stays in sight.
+            (icon(1000), PhysicalSize::new(360, 1200), (832, 0)),
+        ] {
+            assert_eq!(above(icon, area, popup), corner.into());
+        }
+    }
+
+    /// A screen of 1512 × 982 points on macOS, under a menu bar of 37 points.
+    const VISIBLE: Edges = Edges {
+        left: 0.0,
+        right: 1512.0,
+        bottom: 0.0,
+        top: 945.0,
+    };
+    const DESKTOP: Screen = Screen {
+        visible: VISIBLE,
+        menu_bar_kept: true,
+    };
+
+    fn icon(left: f64) -> Edges {
+        Edges {
+            left,
+            right: left + 30.0,
+            bottom: 945.0,
+            top: 982.0,
+        }
+    }
+
+    #[test]
+    fn on_macos_the_popup_opens_under_the_tray_icon_within_its_screen() {
+        let on_the_left = Screen {
+            visible: Edges {
+                left: -1512.0,
+                right: 0.0,
+                ..VISIBLE
+            },
+            ..DESKTOP
+        };
+        // At launch, the new icon can still sit a menu bar lower.
+        let new = Edges {
+            bottom: 908.0,
+            top: 945.0,
+            ..icon(1000.0)
+        };
+        for (icon, screen, corner) in [
+            (icon(1000.0), DESKTOP, (835.0, 945.0)),
+            (icon(1470.0), DESKTOP, (1152.0, 945.0)),
+            (icon(-1505.0), on_the_left, (-1512.0, 945.0)),
+            (new, DESKTOP, (835.0, 945.0)),
+        ] {
+            assert_eq!(top_left_under(icon, screen, POPUP_WIDTH), corner);
+        }
+    }
+
+    #[test]
+    fn on_macos_the_popup_opens_under_the_menu_bar_of_an_app_in_full_screen() {
+        // A menu bar that hides itself leaves the whole screen; shown over
+        // the app, it holds the icon.
+        let whole = Screen {
+            visible: Edges {
+                top: 982.0,
+                ..VISIBLE
+            },
+            menu_bar_kept: false,
+        };
+        let corner = (835.0, 945.0);
+        assert_eq!(top_left_under(icon(1000.0), whole, POPUP_WIDTH), corner);
+        // Hidden above the screen, the icon leaves the popup under the place
+        // of the menu bar.
+        let hidden = Edges {
+            bottom: 982.0,
+            top: 1019.0,
+            ..icon(1000.0)
+        };
+        assert_eq!(top_left_under(hidden, DESKTOP, POPUP_WIDTH), corner);
+    }
+
+    #[test]
+    fn on_macos_the_popup_takes_the_corner_until_the_icon_has_a_place() {
+        let under = Some((835.0, 945.0));
+        let corner = Some((1512.0 - POPUP_WIDTH, 945.0));
+        // At launch, the new icon still has its first frame, at the bottom
+        // of the screen and on none.
+        let unplaced = Edges {
+            left: 0.0,
+            right: 30.0,
+            bottom: 0.0,
+            top: 37.0,
+        };
+        for (icon, place) in [
+            (Some((icon(1000.0), Some(DESKTOP))), under),
+            // Hidden above the screen, over an app in full screen.
+            (Some((icon(1000.0), None)), under),
+            (Some((unplaced, None)), corner),
+            (None, corner),
+        ] {
+            assert_eq!(panel_top_left(icon, Some(DESKTOP), POPUP_WIDTH), place);
         }
     }
 }

@@ -209,7 +209,7 @@ pub async fn install(app: &AppHandle, id: String) -> Result<PluginView, CatalogE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::host::tests::manifest;
+    use crate::plugins::host::tests::{add, host, manifest};
     use disled_flash::signature::Refusal;
     use serde_json::json;
 
@@ -272,5 +272,24 @@ mod tests {
         let offers = parse(&index(&[entry("1.2.0", 3)])).expect("index");
         assert_eq!(check_zip(b"zip", &offers[0]), Ok(()));
         assert_eq!(check_zip(b"zap", &offers[0]), Err(CatalogError::Mismatch));
+    }
+
+    #[test]
+    fn an_older_or_unreadable_plugin_gets_an_update() {
+        for (version, api, update) in [
+            ("1.1.0", 3, Some("1.2.0")),
+            ("1.2.0", 3, None),
+            ("2.0.0", 3, None),
+            // Installed by an app 3.x.
+            ("2.0.0", 2, Some("1.2.0")),
+        ] {
+            let folder = tempfile::tempdir().expect("folder");
+            let mut host = host(folder.path());
+            add(&host, &entry(version, api)["manifest"]);
+            host.rescan();
+            host.offers = parse(&index(&[entry("1.2.0", 3)])).expect("index");
+            let offered = host.views()[0].update.clone();
+            assert_eq!(offered.as_deref(), update, "{version}, API {api}");
+        }
     }
 }

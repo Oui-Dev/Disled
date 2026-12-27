@@ -668,7 +668,7 @@ pub(super) mod tests {
         }
     }
 
-    fn host(folder: &Path) -> Host {
+    pub(in crate::plugins) fn host(folder: &Path) -> Host {
         crate::plugins::new(folders(folder), &Value::Null).1
     }
 
@@ -683,7 +683,7 @@ pub(super) mod tests {
         })
     }
 
-    fn add(host: &Host, manifest: &Value) {
+    pub(in crate::plugins) fn add(host: &Host, manifest: &Value) {
         let id = manifest["id"].as_str().expect("id");
         let folder = host.folders.plugins.join(id);
         write(&folder.join(manifest::FILE), &manifest.to_string());
@@ -856,7 +856,7 @@ pub(super) mod tests {
         };
         host.on_program("timer", Event::Note(state("work")), &mut outbox);
         assert_eq!(offered(&host), [Some(LampColor::Slot(2))]);
-        // The lamp does not keep the color of a program that stopped.
+        // A program that stopped has no state any more.
         let stopped = ProgramStatus::Stopped { error: None };
         host.on_program("timer", Event::Status(stopped), &mut outbox);
         assert_eq!(offered(&host), [None]);
@@ -902,5 +902,25 @@ pub(super) mod tests {
         host.set_palette(Palette::default(), &mut outbox);
         host.set_palette(palette, &mut outbox);
         assert_eq!(host.color("timer", "work"), red);
+    }
+
+    #[test]
+    fn a_state_ends_with_its_time_to_live() {
+        let folder = tempfile::tempdir().expect("folder");
+        let mut host = host(folder.path());
+        let mut manifest = manifest("timer", "1.0.0");
+        manifest["states"][0]["ttl"] = json!(60);
+        add(&host, &manifest);
+        approve(&mut host);
+        let work = Notification::State {
+            state: "work".into(),
+            key: None,
+            alert: false,
+        };
+        host.on_event("timer", work, &mut Outbox::default());
+        assert!(host.plugins["timer"].shown.is_some());
+        let end = host.next_expiry().expect("the end of the state");
+        host.expire(end);
+        assert_eq!(host.plugins["timer"].shown, None);
     }
 }

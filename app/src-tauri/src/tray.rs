@@ -32,7 +32,7 @@ const COLOR_ID: &str = "color-";
 
 /// The built-in colors, by palette slot: the key of their default name, and
 /// their color on screen, as the swatches of the popup (`app/src/utils/lamp.ts`).
-const BUILT_IN_COLORS: [(&str, [u8; 3]); 4] = [
+pub(crate) const BUILT_IN_COLORS: [(&str, [u8; 3]); 4] = [
     ("green", [0x00, 0xf5, 0x7a]),
     ("orange", [0xff, 0x6f, 0x00]),
     ("red", [0xff, 0x00, 0x1c]),
@@ -484,5 +484,99 @@ impl Shown {
         }
         self.view = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use disled_protocol::{BrightnessMode, ChangeSource, State, TouchMode, UsbLink};
+    use serde_json::json;
+
+    use super::*;
+    use crate::colors::LampColor;
+    use crate::control::{Integration, IntegrationState};
+    use crate::device::Connection;
+    use crate::plugins::manifest::Icon;
+
+    fn view(color: u8, control: &ControlStatus) -> Option<View> {
+        let state = State {
+            state_seq: 1,
+            on: true,
+            color,
+            brightness_mode: BrightnessMode::Auto,
+            manual_level: 50,
+            applied_level: 40,
+            link: UsbLink::Configured,
+            source: ChangeSource::Host,
+            touch_mode: TouchMode::Normal,
+            xy: Xy { x: 16384, y: 7864 },
+        };
+        let lamp = Lamp {
+            state: Some(state),
+            ..Lamp::default()
+        };
+        let palette = Palette::from_value(&json!({
+            "custom": [{ "slot": 4, "name": "Musique", "xy": { "x": 16384, "y": 7864 } }]
+        }));
+        View::of(&lamp, false, &palette, Locale::En, control)
+    }
+
+    #[test]
+    fn the_menu_says_what_the_lamp_shows_and_why() {
+        let manual = ControlStatus::default();
+        let mut call = ControlStatus::default();
+        call.calls.imposed = true;
+        let followed = ControlStatus {
+            mode: Some("timer".into()),
+            state: Some(IntegrationState {
+                label: "Pause".into(),
+                color: LampColor::Slot(4),
+                since: 0,
+            }),
+            integrations: vec![Integration {
+                id: "timer".into(),
+                name: "Timer".into(),
+                icon: Icon::Timer,
+                state: None,
+                problem: None,
+            }],
+            ..ControlStatus::default()
+        };
+        let why = |key: &str| format!("Musique · {}", Locale::En.t(key));
+        for (control, text, current) in [
+            (&manual, why("tray.youChoose"), Some(4)),
+            (&call, why("tray.inCall"), Some(4)),
+            (&followed, "Pause · Timer".into(), None),
+        ] {
+            let view = view(4, control).expect("a view");
+            assert_eq!((view.text, view.current), (text, current));
+            let colors: Vec<u8> = view.colors.iter().map(|color| color.slot).collect();
+            assert_eq!(colors, [0, 1, 2, 3, 4]);
+        }
+        assert_eq!(view(PREVIEW_SLOT, &manual), None);
+    }
+
+    #[test]
+    fn the_menu_says_why_it_shows_no_lamp() {
+        use Generation::{Newer, Older};
+        use Presence::{Connected, NotFound, Refused};
+        for (presence, generation, updating, key) in [
+            (NotFound, None, false, "noLamp"),
+            (NotFound, None, true, "updating"),
+            (Refused, None, false, "refused"),
+            (Connected, None, false, "searching"),
+            (Connected, Some(Older), false, "needsUpdate"),
+            (Connected, Some(Newer), false, "newer"),
+        ] {
+            let lamp = Lamp {
+                connection: Connection {
+                    presence,
+                    generation,
+                    ..Connection::default()
+                },
+                ..Lamp::default()
+            };
+            assert_eq!(absence(&lamp, updating), key);
+        }
     }
 }
