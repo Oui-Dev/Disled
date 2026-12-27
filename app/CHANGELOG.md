@@ -1,5 +1,41 @@
 # Changelog
 
+## [4.0.0](https://github.com/Oui-Dev/Disled/compare/app-v3.1.0...app-v4.0.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **app:** a popup with two modes, Manual and Plugin, and one window in place of four
+* **app:** plugin API 3, where the address of an event names the state, without a token
+
+### 🚀 Enhancements
+
+* **app:** a log of the app, and a report to paste in an issue ([2e43ea1](https://github.com/Oui-Dev/Disled/commit/2e43ea111b118962eb8a5e2b8956667138ee0ea6))
+* **app:** a popup with two modes, Manual and Plugin, and one window in place of four ([52471e7](https://github.com/Oui-Dev/Disled/commit/52471e7fe56af78c73c6fe95af9821f21a75797a))
+* **app:** one rule decides the color of the lamp, and the color of the user comes back after a plugin ([833ca8c](https://github.com/Oui-Dev/Disled/commit/833ca8c38ffe527931b49b736db62dc7156fb4a5))
+* **app:** plugin API 3, where the address of an event names the state, without a token ([967b937](https://github.com/Oui-Dev/Disled/commit/967b93747e038a60621ad22665494b34074211ab))
+* **app:** the menu of the tray names what the lamp shows, and chooses its color ([babac19](https://github.com/Oui-Dev/Disled/commit/babac19eebbb93060cbfaf8d549b45daf55da557))
+
+
+### 🩹 Fixes
+
+* **app:** a lamp that kept its power gets the color of the user back ([52e4d5b](https://github.com/Oui-Dev/Disled/commit/52e4d5b2b0f3ca1b05e3c8c26450a30d7c74dd4f))
+* **app:** an update of a plugin is read again in full, even when its files keep their sizes and dates ([a2bcec9](https://github.com/Oui-Dev/Disled/commit/a2bcec967c374b256512943868987e5a17ddce7e))
+* **app:** save the name of a color when its window closes, and draw the mark of a reviewed plugin apart ([c11a4b0](https://github.com/Oui-Dev/Disled/commit/c11a4b0e714d1b5b354e74e98060926fb0b009f8))
+* **app:** settings that do not read come back from their last good copy ([bc36d25](https://github.com/Oui-Dev/Disled/commit/bc36d25f9d2afd399fef20cb90ae0c20ab1eff61))
+* **app:** the import of colors says what it resets for the calls and the plugins ([f36d68d](https://github.com/Oui-Dev/Disled/commit/f36d68dac667e08d97ba0a0a19e7f644cc9db59b))
+* **app:** the installers name the project as their publisher, and refuse a system that is too old ([003a22e](https://github.com/Oui-Dev/Disled/commit/003a22e0ca30f6e207095a4b6e4ca031848b53d7))
+* **deps:** update the dependencies of the app, with the serde_json that fixes RUSTSEC-2026-0650 ([b606122](https://github.com/Oui-Dev/Disled/commit/b606122a610db35876b8b11feb96a1a5865542c5))
+
+
+### 💅 Refactors
+
+* **app:** list the settings of the lamp once, and decide the switch of the calls once ([8be48c9](https://github.com/Oui-Dev/Disled/commit/8be48c927340985197572a92de00fbc9ce861079))
+* **app:** one function runs wchisp, without a thread, at the version that one file names ([fb67672](https://github.com/Oui-Dev/Disled/commit/fb67672f25ff5b908c996238345f7a05335c33c1))
+* **app:** one loop follows the microphone on every system, and Linux needs no libpulse ([8711552](https://github.com/Oui-Dev/Disled/commit/87115525d5b72a5fa77f8ca85ee6321708fdd813))
+* **app:** one row for the firmware, one flag for a debug build, and calls that begin in one place ([0eb0e8d](https://github.com/Oui-Dev/Disled/commit/0eb0e8d269cce3bebc3e6604d870fa1a12051973))
+* **app:** one status follows each update, of the app and of the lamp, to its end ([e84a0b2](https://github.com/Oui-Dev/Disled/commit/e84a0b244d4677e2af937918e335e5f11a66db6f))
+
 ## [3.1.0](https://github.com/Oui-Dev/Disled/compare/app-v3.0.0...app-v3.1.0) (2026-12-07)
 
 
