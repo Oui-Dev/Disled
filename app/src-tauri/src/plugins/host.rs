@@ -304,6 +304,7 @@ impl Host {
 
     pub(super) fn release(&mut self, id: &str) {
         self.held.remove(id);
+        self.cache.forget(&self.folders.plugins.join(id));
         self.rescan();
     }
 
