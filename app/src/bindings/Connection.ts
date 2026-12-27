@@ -2,7 +2,7 @@
 import type { Generation } from "./Generation";
 import type { Presence } from "./Presence";
 
-export type Connection = { presence: Presence, debug_build: boolean, 
+export type Connection = { presence: Presence, 
 /**
  * Known from the first INFO of the lamp.
  */

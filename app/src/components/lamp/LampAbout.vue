@@ -58,26 +58,23 @@ async function restart(): Promise<void> {
         />
       </UFormField>
       <UFormField
-        v-if="lamp.info"
         orientation="horizontal"
-        :label="t('lamp.firmware.title', { version: lamp.info.firmware_version })"
+        :label="
+          lamp.info
+            ? t('lamp.firmware.title', { version: lamp.info.firmware_version })
+            : t('lamp.firmware.noLamp')
+        "
         :description="
-          t('lamp.firmware.serial', { serial: lamp.info.uid.replace(/.{4}(?=.)/g, '$& ') })
+          lamp.info
+            ? t('lamp.firmware.serial', { serial: lamp.info.uid.replace(/.{4}(?=.)/g, '$& ') })
+            : t('lamp.firmware.noLampText')
         "
       >
         <UBadge
-          v-if="lamp.connection.debug_build"
+          v-if="lamp.info?.debug_build"
           icon="i-lucide-bug"
           :label="t('lamp.firmware.debug')"
         />
-        <LampInstall />
-      </UFormField>
-      <UFormField
-        v-else
-        orientation="horizontal"
-        :label="t('lamp.firmware.noLamp')"
-        :description="t('lamp.firmware.noLampText')"
-      >
         <LampInstall />
       </UFormField>
     </UCard>

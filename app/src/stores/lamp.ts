@@ -18,7 +18,7 @@ export const useLampStore = defineStore('lamp', () => {
   const errors = useErrorStore();
 
   const { value: lamp, ready } = useBackendValue('lamp-changed', lampGet, {
-    connection: { presence: 'searching', debug_build: false, generation: null },
+    connection: { presence: 'searching', generation: null },
     info: null,
     gamut: null,
     state: null,

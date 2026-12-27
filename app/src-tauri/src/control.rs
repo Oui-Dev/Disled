@@ -557,10 +557,7 @@ impl Control {
                 return;
             };
             self.own = Some(Own { on: state.on, slot });
-            // A call heard before the lamp told its state.
-            if self.in_call {
-                self.start_call(effects);
-            } else if slot != state.color {
+            if slot != state.color {
                 self.refresh(effects);
             }
         }
@@ -663,7 +660,7 @@ impl Control {
         }
     }
 
-    /// A call takes the lamp, lit or not, once the lamp told its own color.
+    /// A call takes the lamp, lit or not, if the lamp has told its own color.
     fn start_call(&mut self, effects: &mut Vec<Effect>) {
         if self.own.is_some() {
             self.imposed = true;

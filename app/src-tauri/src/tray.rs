@@ -572,7 +572,6 @@ mod tests {
                 connection: Connection {
                     presence,
                     generation,
-                    ..Connection::default()
                 },
                 ..Lamp::default()
             };

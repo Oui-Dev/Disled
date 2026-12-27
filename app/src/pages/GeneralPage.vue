@@ -154,11 +154,7 @@ async function reportProblem(): Promise<void> {
           @update:model-value="store.setAutostart"
         />
       </UFormField>
-      <UFormField
-        orientation="horizontal"
-        :label="t('general.check.daily')"
-        :ui="{ description: 'wrap-anywhere' }"
-      >
+      <UFormField orientation="horizontal" :label="t('general.check.daily')">
         <template #description>
           <span role="status">{{ checked }}</span>
         </template>
@@ -222,31 +218,30 @@ async function reportProblem(): Promise<void> {
     </UCard>
 
     <UCard>
-      <div class="flex min-h-13.5 items-center justify-between gap-4 py-2">
-        <div>
-          <h2 class="text-highlighted font-medium">{{ t('general.help.label') }}</h2>
-          <p class="text-muted text-xs">{{ t('general.help.hint') }}</p>
-        </div>
-        <div class="flex shrink-0 gap-2">
-          <UButton
-            :label="t('general.help.guide')"
-            icon="i-lucide-book-open"
-            color="neutral"
-            variant="outline"
-            size="sm"
-            @click="openLink('user_guide')"
-          />
-          <UButton
-            :label="t('general.help.report')"
-            icon="i-lucide-message-circle-warning"
-            color="neutral"
-            variant="outline"
-            size="sm"
-            loading-auto
-            @click="reportProblem"
-          />
-        </div>
-      </div>
+      <UFormField
+        orientation="horizontal"
+        :label="t('general.help.label')"
+        :description="t('general.help.hint')"
+        :ui="{ container: 'gap-2' }"
+      >
+        <UButton
+          :label="t('general.help.guide')"
+          icon="i-lucide-book-open"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          @click="openLink('user_guide')"
+        />
+        <UButton
+          :label="t('general.help.report')"
+          icon="i-lucide-message-circle-warning"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          loading-auto
+          @click="reportProblem"
+        />
+      </UFormField>
     </UCard>
   </PageLayout>
 </template>

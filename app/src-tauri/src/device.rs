@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use disled_protocol::{
     self as protocol, Command, DecodeError, Frame, Info, Message, PAYLOAD_SIZE, PROTOCOL_MAJOR,
-    SetState, TouchMode, USB_PRODUCT_ID_DEBUG, USB_VENDOR_ID,
+    SetState, TouchMode, USB_VENDOR_ID,
 };
 
 const READ_TIMEOUT_MS: i32 = 20;
@@ -27,7 +27,6 @@ const READ_TIMEOUT_MS: i32 = 20;
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Connection {
     pub presence: Presence,
-    pub debug_build: bool,
     /// Known from the first INFO of the lamp.
     pub generation: Option<Generation>,
 }
@@ -398,7 +397,6 @@ impl Scanner {
         let device = info.open_device(api)?;
         let connection = Connection {
             presence: Presence::Connected,
-            debug_build: info.product_id() == USB_PRODUCT_ID_DEBUG,
             generation: None,
         };
         Ok(Some((connection, device)))
