@@ -58,7 +58,7 @@ zip = { version = "^9.9.0", default-features = false, features = ["deflate-flate
 # The programs of the plugins die with the app: a job object on Windows,
 # their process group elsewhere, and on Linux the death signal of the app.
 # Version 11.1 wants a later `windows` than Tauri does.
-process-wrap = { version = "~11.0.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group", "propagate-thread-death"] }
+process-wrap = { version = "~11.1.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group", "propagate-thread-death"] }
 
 # On Windows, the calls come from the capture sessions of WASAPI.
 [target.'cfg(windows)'.dependencies]
