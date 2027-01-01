@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/Oui-Dev/Disled/compare/app-v4.0.0...app-v4.0.1) (2027-01-01)
+
+
+### 🩹 Fixes
+
+* **app:** on macOS, a process that only listens to what the Mac plays no longer starts a call ([95d3f99](https://github.com/Oui-Dev/Disled/commit/95d3f99c90c41d981e5bfee71c925f2626a43279))
+
 ## [4.0.0](https://github.com/Oui-Dev/Disled/compare/app-v3.1.0...app-v4.0.0) (2026-12-27)
 
 
