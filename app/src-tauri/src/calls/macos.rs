@@ -2,20 +2,24 @@
 // SPDX-FileCopyrightText: 2026 The Disled contributors
 
 //! macOS: the process objects of CoreAudio, from macOS 14.2, read every
-//! second. Each tells whether its process runs an input. Only properties
-//! are read: no stream, no tap, no IOProc, and no AVFoundation, so macOS
-//! has nothing to ask the user, and the bundle declares no use of the
-//! microphone (`NSMicrophoneUsageDescription`), which the CI checks.
+//! second. Each tells whether its process runs an input, and from which
+//! devices. Only properties are read: no stream, no tap, no IOProc, and no
+//! AVFoundation, so macOS has nothing to ask the user, and the bundle
+//! declares no use of the microphone (`NSMicrophoneUsageDescription`), which
+//! the CI checks.
 
 use std::ptr::{self, NonNull};
 
 use objc2::rc::Retained;
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
-    AudioObjectPropertyAddress, AudioObjectPropertySelector,
-    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyBundleID,
-    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyPID,
+    AudioObjectPropertyAddress, AudioObjectPropertyScope, AudioObjectPropertySelector,
+    kAudioDevicePropertyStreams, kAudioHardwarePropertyProcessObjectList,
+    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal as GLOBAL,
+    kAudioObjectPropertyScopeInput as INPUT, kAudioObjectSystemObject,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyDevices,
+    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
+    kAudioProcessPropertyPID,
 };
 use objc2_foundation::NSString;
 
@@ -26,18 +30,15 @@ impl Microphone {
         Self
     }
 
-    /// The first process that runs an input: its number, 0 when CoreAudio
-    /// does not tell it, and the bundle identifier of its app.
+    /// The first process that records a microphone: its number, 0 when
+    /// CoreAudio does not tell it, and the bundle identifier of its app.
     pub fn in_use(&mut self) -> Option<String> {
         let system = kAudioObjectSystemObject as AudioObjectID;
-        let process = read::<AudioObjectID>(system, kAudioHardwarePropertyProcessObjectList)
-            .into_iter()
-            .find(|&process| {
-                read::<u32>(process, kAudioProcessPropertyIsRunningInput)
-                    .first()
-                    .is_some_and(|&running| running != 0)
-            })?;
-        let pid = read::<i32>(process, kAudioProcessPropertyPID)
+        let process =
+            read::<AudioObjectID>(system, kAudioHardwarePropertyProcessObjectList, GLOBAL)
+                .into_iter()
+                .find(|&process| records(process))?;
+        let pid = read::<i32>(process, kAudioProcessPropertyPID, GLOBAL)
             .first()
             .copied()
             .unwrap_or(0);
@@ -48,19 +49,42 @@ impl Microphone {
     }
 }
 
+/// A process that only listens to what the Mac plays, as Now Playing and Siri
+/// do, runs an input too, but none of its devices is a microphone. In a call,
+/// CoreAudio sometimes names the speakers alone: a call plays as well.
+fn records(process: AudioObjectID) -> bool {
+    let runs = |selector| {
+        read::<u32>(process, selector, GLOBAL)
+            .first()
+            .is_some_and(|&running| running != 0)
+    };
+    let microphone = |&device: &AudioObjectID| {
+        !read::<AudioObjectID>(device, kAudioDevicePropertyStreams, INPUT).is_empty()
+    };
+    // First, since most processes have none and the flags cost more to read.
+    let devices = read::<AudioObjectID>(process, kAudioProcessPropertyDevices, INPUT);
+    !devices.is_empty()
+        && runs(kAudioProcessPropertyIsRunningInput)
+        && (devices.iter().any(microphone) || runs(kAudioProcessPropertyIsRunningOutput))
+}
+
 fn bundle(process: AudioObjectID) -> Option<Retained<NSString>> {
-    let bundle =
-        *read::<Option<NonNull<NSString>>>(process, kAudioProcessPropertyBundleID).first()?;
+    let bundle = *read::<Option<NonNull<NSString>>>(process, kAudioProcessPropertyBundleID, GLOBAL)
+        .first()?;
     // SAFETY: a CFString, which is an NSString too, and which CoreAudio
     // leaves to the caller to release.
     unsafe { Retained::from_raw(bundle?.as_ptr()) }.filter(|bundle| !bundle.is_empty())
 }
 
 /// `T` is the type that CoreAudio documents for the property.
-fn read<T: Copy + Default>(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Vec<T> {
+fn read<T: Copy + Default>(
+    object: AudioObjectID,
+    selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope,
+) -> Vec<T> {
     let address = AudioObjectPropertyAddress {
         mSelector: selector,
-        mScope: kAudioObjectPropertyScopeGlobal,
+        mScope: scope,
         mElement: kAudioObjectPropertyElementMain,
     };
     let address = NonNull::from(&address);
@@ -69,7 +93,7 @@ fn read<T: Copy + Default>(object: AudioObjectID, selector: AudioObjectPropertyS
     let status = unsafe {
         AudioObjectGetPropertyDataSize(object, address, 0, ptr::null(), NonNull::from(&mut size))
     };
-    if status != 0 {
+    if status != 0 || size == 0 {
         return Vec::new();
     }
     let mut values = vec![T::default(); size as usize / size_of::<T>()];
